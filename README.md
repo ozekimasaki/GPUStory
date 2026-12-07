@@ -1,0 +1,213 @@
+# StoryCanvas
+
+全コンポーネント・全状態を1枚の無限キャンバスに並べ、そのまま操作し、ローカルでビジュアル差分検証できる UI カタログ。[gpucanvas](https://github.com/berkantay/gpucanvas)（WebGPU + Chrome の HTML-in-Canvas）上に、テーマ × 状態 × 画面幅のマトリクスを自動展開する。
+
+Phase 3（agent bridge / 注釈 / MCP サーバー）まで実装済み。企画書「次世代Storybook（StoryCanvas）」に基づく。
+
+## 起動
+
+```sh
+npm install
+npm run dev      # http://localhost:5174
+npm run mcp      # MCP stdio サーバー（dev サーバー + タブが必要）
+```
+
+GPU パスは Chrome 157 以降（デスクトップ）で既定動作。非対応ブラウザでは DOM フォールバックに自動切替（表示上限 300 件＋検索・タグで絞り込み）。
+
+## URL パラメータ
+
+| param | 意味 |
+|---|---|
+| `mode=gpu\|dom\|auto` | 描画バックエンド強制（既定 auto） |
+| `n=1000` | 合成ストレスストーリーを足して総インスタンス数を水増し（KPI 計測用） |
+| `tags=glisse,stress` | タグ AND フィルタ |
+| `q=button` | 検索 |
+| `cap=300` | DOM モードの表示上限 |
+| `animated=1` | アニメーション variant（Spinner / indeterminate / Skeleton）を含める |
+| `bench=1` | マウント完了後に 30 秒カメラツアーの fps 計測を自動実行 |
+| `vrt=100` | マウント完了後に 100 件のビジュアル差分検証を自動実行 |
+| `lod=1` | LOD ゲートを有効化（既定 off） |
+| `lodp=1` | LOD を snapshot プレースホルダ方式に切替（既定は合成プレースホルダ） |
+| `lodr=0.5` | snapshot キャプチャの scale（spike 用） |
+| `lodc=1` | snapshot キャプチャを直列化（spike 用） |
+
+キーボード: `/` 検索フォーカス、`f` 全体フィット、`Esc` フィルタクリア。
+
+## 構成
+
+- `src/canvas/` — gpucanvas への import をここに封じ込めるアダプタ層（v0.7 の API 変動対策）。カメラ補間・snapshotFallback（SnapDOM）
+- `src/stories/` — 独自軽量ストーリー形式（`defineStory`）・glob ローダー（HMR 自己 accept）・合成ストレス生成
+- `src/matrix/` — 直積展開・宣言寸法による決定論的グリッド・フィルタ
+- `src/shell/` — Toolbar / StatusBar / EmptyState / 計測パネル / StoryFrame（`data-theme` + `.dark` + `isolation:isolate` + マーク済み backdrop）
+- `src/agent/bridge.ts` — `createAgentView` の view 公開（debounce 800ms）・MCP リクエストのポーリング（500ms）・`createMarks` の復元
+- `vite/` — `storycanvasPlugin()`（baseline + agent の合成）、`/__storycanvas/agent/*` ミドルウェア、`.vrt` / `.agent` / `.marks` の永続化
+- `mcp/server.mjs` — stdio MCP サーバー（7 tools）
+- `src/measure/` — bench（rAF delta fps）・vrt（snapshot→diffImages）・hmr モニタ・レポート
+- `src/components/ui/` — shadcn/ui コピー6種（card / input / badge / alert / checkbox / skeleton）
+- `scripts/verify-kpi.mjs` — 実 Chrome 接続の KPI 検証スイート（puppeteer-core）
+
+ストーリーは `src/stories/**/*.story.tsx` の `meta` を自動収集。CSF アダプタは `StorySource` インターフェースのみ用意（実装は後続フェーズ）。
+
+## 検証
+
+```sh
+node scripts/verify-kpi.mjs   # 実 Chrome 157+ が必要。結果は ../GPUStory-verify/ に保存
+```
+
+UI のゴールデンパス（検索・タグ・0件・タイピング・モード切替・DOM cap）は ego-browser で駆動し、スクリーンショットを `../GPUStory-verify/` に保存済み。
+
+## 実測値（2026-12-04）
+
+環境: 実 Chrome 158（puppeteer-core 接続）/ M-series Mac / ウィンドウ 1600×900 / DPR 1 / 120Hz display。証拠: `../GPUStory-verify/`（`kpi-run.log`, `kpi2.json`, `kpi2-run.log`, スクリーンショット群）。
+
+| 条件 | avg fps | p95 frame | jank >20ms | mount | 判定 |
+|---|---|---|---|---|---|
+| GPU / stress 1,000（3 run + 1） | 111.2 / 110.7 / 108.8 / 120 | 9.1–9.3 ms | 0–1.5% | 645 ms（memo 化後） | **合格**（≥60） |
+| GPU / stress 3,000（2 run + 1） | 87.7 / 91.6 / 100.4 | 9.3–16.7 ms | 1.3–2.5% | 5.8 s（memo 化後） | **合格**（安定性に注記あり） |
+| GPU / mixed 1,000（glisse 192 + stress） | — | — | — | 90 s 以内に完了せず | **計測不能**（下記制約） |
+| DOM / 300 | 64.7 | 33.3 ms | 16.4% | 1.1 s | フォールバック参考値 |
+
+| 検証 | 結果 | 判定 |
+|---|---|---|
+| VRT 100 件（GPU, theme 反転） | total 8,973 ms（baseline 4,090 / after 4,627 / diff 200）、changed 100/100 | **合格**（<10 s） |
+| VRT 20 件（DOM, SnapDOM） | 1,238 ms | 参考値 |
+| HMR（story 編集、264 ノード） | 130 ms で反映・bootId 不変・ノード数不変・longtask 64/195/94 ms | **合格**（フルリロードなし） |
+| アイドル（264 ノード） | rasterizedLastFrame 0 / rasterCalls 0 / heap 146 MB | 静穏 |
+
+注記:
+- stress 3,000 は memo 化前の実行で 3 run 目にレンダラークラッシュ 1 回、memo 化後の実行で bench 終了時 `stats.nodes=0`・heap 急減（139→72 MB）を 1 回観測。3,000 規模は数値上合格だが安定性に課題が残る
+- mount は当初 O(n²)（flushSync 毎に全ツリー再レンダー）だったため `NodeView` を memo 化して修正（1,000: 10.0 s→0.65 s、3,000: 146 s→5.8 s）
+- ego-browser 環境は rAF が uncapped（fps 289 等）ため fps 比較には使用せず、UI ゴールデンパスのスクリーンショット取得のみに使用
+- 公開ベンチ（gpucanvas 5,000 画面 117 fps）は軽量スクリーン構成。本実測の stress は native コントロール合成パネル、mixed は glisse 実コンポーネントを含む
+
+## Phase 2（2026-12-04）
+
+インスペクタ（Shift+クリック・コンポーネント連鎖・寸法・drill・Esc）、VRT ベースライン永続化（`.vrt/` に PNG+meta、Vite ミドルウェア `/__storycanvas/baselines`、保存/比較/一覧/削除＋diff viewer）、filmstrip 録画・再生（scale 0.25 / max 30 / 500ms 間隔キャプチャ）を追加。
+
+### glisse スケール対策の判定（spike-phase2.json）
+
+| 変位 | idle main-thread CPU | overview 忠実度（changed%） | 判定 |
+|---|---|---|---|
+| (a) refraction-off のみ | 45–51% | 9.7% | 採用（既定対策） |
+| (b) LOD のみ | 81–83%（capture ストーム） | 0.2–3% | 不採用 |
+| (c) 両方 | 50–88%（capture ストーム） | 0–9.7% | 不採用 |
+
+- **LOD ゲート（?lod=1）はオプトインの実験機能**: ズームアウト時にキャッシュ済み GPU snapshot の静的 img へ unmount 切替する設計だが、大規模時に `canvas.snapshot` の capture が完了せずストーム化（capturing 192 持続・cache 0）。上游修正待ち
+- **既定対策 = `data-glisse-refraction="off"` の自動適用**（viewport 外または screenH < 60px、forceLive 中は除く）。アイドル CPU は Phase 1 の ~110% から ~45–51% へ低減。mixed 1,000（glisse 192 + stress 808）は応答可・マウント完走
+- トレードオフ: overview では屈折（bend）が失われ、全 live・bend あり基準に対しピクセル差 9.7%（threshold 8）。frost / tint / rim は維持
+- forceLive（bench / VRT / ベースライン比較 / 選択中 / 録画中 / animated / ?force=1）は常に live・refraction on で Phase 1 とピクセル意味論同一
+
+### Phase 2 実測（実 Chrome 158 / 1600×900 / DPR1）
+
+| 項目 | 実測 | 判定 |
+|---|---|---|
+| idle 264（refraction-off auto） | main-thread 47.4% / heap 32MB | Phase 1 比 ~57% 低減（目標 40% は未達・正直に記載） |
+| mixed 1,000 GPU | マウント完走・responsive | 合格 |
+| bench stress 1,000（forceLive） | 118.7 fps / p95 9.1ms | 合格（≥100 / ≤12ms） |
+| VRT 100（forceLive、3run 中央値） | 2,910 / 3,609 / 4,289 ms → 中央値 3,609ms（changed 100/100） | **合格**（<10 s） |
+| DOM 300 bench（3run 中央値） | 64.9 / 65.7 / 66.7 fps → 中央値 65.7fps（p95 33.3–33.4ms） | **合格**（≥60 fps） |
+| ベースライン HTTP roundtrip | POST 200 / 一覧 true / GET 200 image/png / DELETE 200 / 削除確認 true（再実行） | **合格** |
+| HMR | bootId 不変・ノード数不変（再実行） | **合格** |
+| filmstrip | 実マウスクリック 6 回で frames=11（heap 増 -5MB、stop 後解放） | **合格**（≥2 帧、heap 増 <20MB） |
+| ego UI V1/V2 | shift-click で key 解決（depth 1）・Esc クリア | 合格 |
+| ego UI V4 | Film トグル → 録画 frames=6 → stop 後も保持 | 合格 |
+| ego UI V5 | 保存 63 件（`.vrt/*.png+json`）→ 比較 count 100 / changed 0（同一状態比較）→ UI 一覧反映 | 合格 |
+| ego UI V3/V6 | overview で refraction-off 264/264・近接で 254/264（screenH<60px と viewport 外のみ off）・overview でも shift-click 選択可 | 合格 |
+| ego UI V7（?lod=1 実験） | capturing 264 持続・cache 0（capture ストーム再現） | 既知の上流制約（オプトインのため既定影響なし） |
+
+### Phase 2.5: 残課題の処理結果（2026-12-04）
+
+| 残課題 | 処理 | 実測 | 判定 |
+|---|---|---|---|
+| drill が depth 1・ラベル `DIV.` | HTML-in-Canvas は `click` のみ転送し `dblclick` が届かない → 450ms 以内の同一ターゲット 2 クリックを drill と解釈。App が drillPath スタックを保持し breadcrumb 表示 | depth 2 / drill `["Wi-Fi"]`（aria-label） | **合格** |
+| LOD オプトインの capture ストーム | 既定を合成プレースホルダ（synthetic）へ変更: snapshot を呼ばず、glisse を unmount し <100px のスケルトン枠のみ描画。snapshot 方式は `?lodp=1` オプトイン（3s timeout + inView 限定 queue） | placeholder 264/264・capturing 0・cache 264 維持（10s 観測） | **合格** |
+| idle CPU 47.4%（目標 40%） | `?lod=1` + synthetic で glisse 264 中 264 を unmount（JS ゼロ） | 3.6 / 4.5 / 4.5% → 中央値 **4.5%** | **合格** |
+
+- 4.5% は LOD 有効時（overview はスケルトン近似）。LOD なしの既定は Phase 2 と同値（~47.4%）で、`?lod=1` は忠実度と CPU のトレードオフを選ぶオプトインのまま
+- Esc はエディタのキャンセル（選択解除）が先に走るため、戻り順は 選択 → drill → 検索フィルタ
+- snapshot プレースホルダ方式（`?lodp=1`）は timeout で storm は止まるが、大規模 overview でのキャッシュ定着は引き続き上流 `canvas.snapshot` の解決速度に依存
+
+証拠: `../GPUStory-verify/phase3/`（spike-lod2.json / drill.json / w1-drill.png / w2-synthetic-overview-*.png / w2-alllive-overview.png）
+
+## Phase 3（2026-12-04）: agent bridge / 注釈 / MCP サーバー
+
+`createAgentView()` の view をページから dev サーバーへ公開し、MCP stdio サーバー経由でエージェントが canvas を読めるようにした。`createMarks()` による注釈は `.marks/marks.json` に永続化され、リロード後も復元される。
+
+### MCP ツール（7 件）
+
+| tool | 入力 | 動作 |
+|---|---|---|
+| `view` | `rect?`, `depth?` | 現在の agent view（要素ツリー JSON）を返す |
+| `find` | `query`, `limit?` | view を平坦化し tag/name/text/value の部分一致 |
+| `capture` | `target`（要素 id or `"view"`）, `scale?` | 領域の PNG を image content で返す |
+| `mark` | `kind`（pin/note/connect）, `target`, `to?`, `text?` | 注釈を追加し永続化 |
+| `marks` | — | 未解決注釈の一覧 |
+| `unmark` | `id` | 注釈を削除 |
+| `export` | — | 未解決注釈を markdown で返す（レビュー依頼の下書き） |
+
+### 登録例
+
+```json
+{
+  "mcpServers": {
+    "storycanvas": {
+      "command": "npx",
+      "args": ["storycanvas-mcp", "--base", "http://localhost:5174"]
+    }
+  }
+}
+```
+
+dev 中は `node mcp/server.mjs --base http://localhost:5174`（`STORYCANVAS_URL` でも可）。dev サーバーとブラウザタブの両方が必要。
+
+### 通信契約
+
+- ページ → dev サーバー: `POST /__storycanvas/agent/view`（800ms debounce + layout/選択変化で再公開）
+- MCP → ページ: `POST /__storycanvas/agent/requests` に enqueue → ページが 500ms 間隔で GET（`document.hidden` 中はスキップ）→ 実行 → `POST /__storycanvas/agent/results/:id`。MCP 側は ≤10s long-poll、リクエストは 5s で失効
+- 注釈: `GET/POST/DELETE /__storycanvas/agent/marks`。id は `crypto.randomUUID()`、対象要素消失時は保存した世界座標 rect にフォールバック pin
+- view は `depth: 3` + ストーリー名 `name` で 1,072 要素。capture は `toBlob` → base64
+
+### 検証結果（実 Chrome + MCP SDK Client）
+
+| 検証 | 結果 | 判定 |
+|---|---|---|
+| tools/list | 7 tools | **合格** |
+| view 鮮度・規模 | 1,072 elements / 83ms | **合格**（≤5s） |
+| find 部分一致 | "button" → 3 件（text / name） | **合格** |
+| capture | view × scale 0.25 → 3,152×1,388 PNG（magic OK / 925KB） | **合格** |
+| marks 永続化 | add → `__scMarks.count()`=1 / ファイル 1 → リロード 1 → unmark 0 | **合格** |
+| 鮮度（実ユーザー操作） | `/` → "switch" 入力後 3s 内に view が変化 | **合格** |
+| npm pack | 70 files / 1.2MB、`.vrt` / `.agent` / `.marks` 非含有 | **合格** |
+
+### 回帰（Phase 2.5/3 後）
+
+| 検証 | 実測（3run・クリーン実行） | 判定 |
+|---|---|---|
+| VRT 100（forceLive） | 5,580 / 5,449 / 4,849 ms → 中央値 5,449ms（changed 100/100） | **合格**（<10 s） |
+| DOM 300 bench | 61.9 / 63.1 / 62.3 fps → 中央値 62.3fps（p95 33.4ms） | **合格**（≥60 fps） |
+| filmstrip | 実クリック 6 回で frames=11（heap 171→161→176MB） | **合格** |
+| ego UI V1–V7 | drill depth 2 / filmstrip 6 帧保持 / baseline 100 保存・比較 changed 0 / refractOff 264 / `?lod=1` placeholder 264・capturing 0 | **合格** |
+
+- 「クリーン実行」= 他プロセスを動かさず KPI3 スクリプト 1 本だけを実行した計測。src / スクリプトは実行前に固定
+- 同じ日に typecheck やスクリプト編集を並走させた実行では DOM が 45.7 / 56 / 62.5 fps（中央値 56.0）まで低下し、ゲート未達だった。計測条件の混入として `kpi3-combined.json` に残す（ゲート判定には使わない）
+- DOM-only の隔離再測（63.3 / 65.0 / 65.0 fps）は診断用の補助データ
+
+証拠: `../GPUStory-verify/phase3/`（kpi3.json / kpi3-clean-run.log / kpi3-combined.json / mcp-run.json / mcp-rerun.log / ui-run.log / w5-mark-pin.png / w5-mark-reload.png / w6-capture.png / pack.log）
+
+### 制約
+
+- MCP 単体では動かない（dev サーバー + タブが必要）。未接続時は `isError` 付きで明示
+- 注釈 UI は持たない（MCP / ファイル経由の追加・削除のみ）。`resolved` フィールドは手動編集
+- PR 自動投稿・npm 公開はしない（`export` markdown → 手動 gh、`npm pack` 可能な状態まで）
+- 注釈マークは VRT のキャプチャと重なり得るため、ベースライン比較の前後では `marks` が空であることを確認する
+
+証拠: `../GPUStory-verify/phase3/`（mcp-run.json / w5-mark-pin.png / w5-mark-reload.png / w6-capture.png / pack.log / kpi3-run.log）
+
+## 既知の制約
+
+- **glisse のアイドル CPU**: glisse コンポーネントはインスタンス毎の rAF / ResizeObserver を持つ。gpucanvas のパーク（`content-visibility:hidden`）と組み合わせるとジオメトリ変化がフィードバックループになり、数百インスタンスでアイドル時も CPU を消費する（実測: 192 glisse インスタンスありで renderer ~110%、stress のみで ~18%／uncapped rAF 環境）。`?lod=1` の合成プレースホルダは overview で全 glisse を unmount するため idle 4.5% まで下がるが、overview はスケルトン近似になる。KPI のキャンバス性能は stress のみの系列でも併記する
+- **filmstrip は gpucanvas `recordFilmstrip` を使わず固定間隔キャプチャ**: upstream 実装は MutationObserver の沈黙（settleMs）で frame を確定するが、glisse が属性を連続更新するため沈黙がほぼ来ず frames=1 に張り付く。`useFilmstrip` は 500ms 間隔で `canvas.snapshot(scale 0.25)` を直接取得（max 30、in-flight 1本）
+- **DOM snapshot の忠実度**: SnapDOM（foreignObject）は liquid glass の blend / 屈折を完全再現しない。DOM モードの VRT は参考値
+- **top-layer / portal 系は MVP 除外**: Dialog / Modal / Sheet（native `<dialog>` top-layer）、Combobox / ContextMenu（body portal）はスナップショットに写らないためマトリクスに含めない
+- **モード切替は再マウント**: `<GpuCanvas>` の options は生成時固定のため `key` 再マウントで切替。カメラは復元するがコンポーネント状態はリセットされる
+- gpucanvas は v0.7 で API 変動の可能性あり。アダプタ層以外から gpucanvas を import しないこと

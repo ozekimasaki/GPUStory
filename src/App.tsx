@@ -1,0 +1,687 @@
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { CanvasNode, CanvasStage } from './canvas/CanvasStage';
+import { EditorBridge, type EditorApi } from './canvas/EditorBridge';
+import { createLodGate } from './canvas/lod';
+import type { PlaceholderEntry } from './canvas/lod';
+import { fitBounds } from './canvas/camera';
+import { diffImages, supportsGpuCanvas } from './canvas/adapter';
+import type { Camera, GpuCanvas as CanvasInstance, GpuCanvasStats, Layer, Rect } from './canvas/adapter';
+import { StoryFrame } from './shell/StoryFrame';
+import { Toolbar, type ModeSetting } from './shell/Toolbar';
+import { StatusBar } from './shell/StatusBar';
+import { EmptyState } from './shell/EmptyState';
+import { BenchPanel } from './shell/BenchPanel';
+import { VrtPanel } from './shell/VrtPanel';
+import { InspectorPanel } from './shell/InspectorPanel';
+import { FilmstripPanel } from './shell/FilmstripPanel';
+import { useFilmstrip } from './shell/useFilmstrip';
+import { useProgressiveMount } from './shell/useProgressiveMount';
+import { storyStore } from './stories/store';
+import './stories/loader';
+import { makeStressStory } from './stories/stress';
+import { expandStories } from './matrix/expand';
+import { layoutMatrix } from './matrix/layout';
+import { filterInstances } from './matrix/filter';
+import type { StoryInstance, Theme } from './stories/types';
+import { runBench, type BenchResult } from './measure/bench';
+import { runVrt, type VrtResult } from './measure/vrt';
+import {
+  compareBaselines,
+  deleteBaseline,
+  listBaselines,
+  saveBaseline,
+  type BaselineCompareResult,
+} from './measure/baselines';
+import type { BaselineMeta } from '../vite/baselines';
+import { startHmrMonitor } from './measure/hmr';
+import { startAgentBridge, type AgentBridge } from './agent/bridge';
+import { heapMB } from './measure/memory';
+
+const params = new URLSearchParams(location.search);
+const initialN = parseInt(params.get('n') ?? '0', 10) || 0;
+const initialCap = parseInt(params.get('cap') ?? '300', 10) || 300;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+function SyntheticPlaceholder({ title, theme }: { title: string; theme: Theme }) {
+  return (
+    <div className="sc-synth" data-theme={theme} aria-label={title}>
+      <span className="sc-synth-title">{title}</span>
+      <span className="sc-synth-bar" style={{ width: '64%' }} />
+      <span className="sc-synth-bar" style={{ width: '88%' }} />
+      <span className="sc-synth-bar" style={{ width: '46%' }} />
+      <span className="sc-synth-bar sc-synth-ctl" style={{ width: '28%' }} />
+    </div>
+  );
+}
+
+const NodeView = memo(function NodeView({
+  inst,
+  mutation,
+  live,
+  placeholder,
+  refractionOff,
+  registerNode,
+}: {
+  inst: StoryInstance;
+  mutation: number;
+  live: boolean;
+  placeholder: PlaceholderEntry | null;
+  refractionOff: boolean;
+  registerNode: (key: string, el: HTMLElement | null) => void;
+}) {
+  const theme: Theme = mutation % 2 === 1 ? (inst.theme === 'light' ? 'dark' : 'light') : inst.theme;
+  const refCb = useCallback((el: HTMLElement | null) => registerNode(inst.key, el), [inst.key, registerNode]);
+  if (!live && placeholder) {
+    return (
+      <CanvasNode x={inst.rect.x} y={inst.rect.y} width={inst.rect.width} height={inst.rect.height}>
+        {placeholder.url ? (
+          <img
+            className="sc-placeholder"
+            src={placeholder.url}
+            alt=""
+            draggable={false}
+            ref={refCb}
+            style={{ width: '100%', height: '100%', objectFit: 'fill', borderRadius: 12 }}
+          />
+        ) : (
+          <div ref={refCb} style={{ width: '100%', height: '100%' }}>
+            <SyntheticPlaceholder title={inst.label} theme={theme} />
+          </div>
+        )}
+      </CanvasNode>
+    );
+  }
+  return (
+    <CanvasNode x={inst.rect.x} y={inst.rect.y} width={inst.rect.width} height={inst.rect.height}>
+      <div
+        ref={refCb}
+        data-glisse-refraction={refractionOff ? 'off' : undefined}
+        style={{ width: '100%', height: '100%' }}
+      >
+        <StoryFrame theme={theme} width={inst.width} height={inst.bodyHeight} label={inst.label} backdrop={inst.backdrop}>
+          {inst.render({ theme, width: inst.width, instanceId: inst.key, mutation })}
+        </StoryFrame>
+      </div>
+    </CanvasNode>
+  );
+});
+
+export function App() {
+  const supported = useMemo(() => supportsGpuCanvas(), []);
+  const registry = useSyncExternalStore(storyStore.subscribe, storyStore.getSnapshot);
+  const includeAnimated = useMemo(() => params.get('animated') === '1', []);
+  const [n] = useState(initialN);
+  const [cap] = useState(initialCap);
+  const [query, setQuery] = useState(params.get('q') ?? '');
+  const [activeTags, setActiveTags] = useState<string[]>(() => (params.get('tags') ?? '').split(',').filter(Boolean));
+  const [modeSetting, setModeSetting] = useState<ModeSetting>(() => {
+    const p = params.get('mode');
+    return p === 'gpu' || p === 'dom' ? p : 'auto';
+  });
+  const effectiveMode = modeSetting === 'auto' ? (supported ? 'gpu' : 'dom') : modeSetting === 'gpu' && !supported ? 'dom' : modeSetting;
+
+  const baseExpanded = useMemo(() => expandStories(registry.stories, { includeAnimated }), [registry, includeAnimated]);
+  const expanded = useMemo(() => {
+    if (n <= baseExpanded.length) return baseExpanded;
+    return expandStories([...registry.stories, makeStressStory(n - baseExpanded.length)], { includeAnimated });
+  }, [registry, includeAnimated, n, baseExpanded]);
+  const filtered = useMemo(() => filterInstances(expanded, query, activeTags), [expanded, query, activeTags]);
+  const capped = useMemo(() => {
+    if (effectiveMode !== 'dom') return { list: filtered, capped: false };
+    const sorted = [...filtered].sort((a, b) => Number(a.tags.includes('stress')) - Number(b.tags.includes('stress')));
+    return { list: sorted.slice(0, cap), capped: filtered.length > cap };
+  }, [filtered, effectiveMode, cap]);
+  const layout = useMemo(() => layoutMatrix(capped.list), [capped]);
+  const mountCount = useProgressiveMount(layout.instances.length, `${effectiveMode}|${n}|${includeAnimated}`);
+  const visibleInstances = useMemo(() => layout.instances.slice(0, mountCount), [layout, mountCount]);
+
+  const lod = useMemo(
+    () =>
+      createLodGate({
+        placeholderKind: params.get('lodp') === '1' ? 'snapshot' : 'synthetic',
+        captureScale: parseFloat(params.get('lodr') ?? '') || 0.5,
+        maxConcurrentCaptures: params.get('lodc') === '1' ? 1 : 3,
+      }),
+    [],
+  );
+  const lodSnap = useSyncExternalStore(lod.subscribe, lod.getSnapshot);
+  const [lodOn, setLodOn] = useState(() => params.get('lod') === '1');
+  const [refractMode] = useState<'auto' | 'on' | 'off'>(() => {
+    const r = params.get('refract');
+    return r === 'on' || r === 'off' ? r : 'auto';
+  });
+  const forceAllParam = useMemo(() => params.get('force') === '1', []);
+  const nodeElsRef = useRef(new Map<string, HTMLElement>());
+  const registerNode = useCallback(
+    (key: string, el: HTMLElement | null) => {
+      if (el) nodeElsRef.current.set(key, el);
+      else nodeElsRef.current.delete(key);
+      lod.registerNode(key, el);
+    },
+    [lod],
+  );
+
+  useEffect(() => {
+    lod.setEnabled(lodOn);
+    lod.setRefractMode(refractMode);
+  }, [lod, lodOn, refractMode]);
+  useEffect(() => {
+    lod.setLayout(layout.instances);
+  }, [lod, layout]);
+  useEffect(() => {
+    const w = window as unknown as Record<string, unknown>;
+    w.__scLod = {
+      live: lodSnap.liveKeys.size,
+      placeholder: lodSnap.placeholders.size,
+      capturing: lodSnap.capturing,
+      refractOff: lodSnap.refractionOffKeys.size,
+    };
+    w.__scDiff = diffImages;
+  }, [lodSnap]);
+  useEffect(() => () => lod.destroy(), [lod]);
+
+  const tags = useMemo(() => {
+    const set = new Set<string>();
+    for (const i of expanded) for (const t of i.tags) set.add(t);
+    const priority = ['glisse', 'shadcn', 'stress'];
+    return [...set].sort((a, b) => {
+      const pa = priority.indexOf(a);
+      const pb = priority.indexOf(b);
+      if (pa !== -1 || pb !== -1) return (pa === -1 ? 99 : pa) - (pb === -1 ? 99 : pb);
+      return a.localeCompare(b);
+    });
+  }, [expanded]);
+
+  const canvasRef = useRef<CanvasInstance | null>(null);
+  const cameraRef = useRef<Camera | undefined>(undefined);
+  const searchRef = useRef<HTMLInputElement | null>(null);
+  const editorApiRef = useRef<EditorApi | null>(null);
+  const [canvasEpoch, setCanvasEpoch] = useState(0);
+  const [stats, setStats] = useState<GpuCanvasStats | null>(null);
+  const [heap, setHeap] = useState<number | null>(null);
+  const [fps, setFps] = useState(0);
+  const fpsRef = useRef(0);
+  const [systemDark, setSystemDark] = useState(() => matchMedia('(prefers-color-scheme: dark)').matches);
+  const [mutation, setMutation] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [selection, setSelection] = useState<Layer[]>([]);
+  const [drillPath, setDrillPath] = useState<Element[]>([]);
+  const [inspectorOpen, setInspectorOpen] = useState(false);
+  const onDrill = useCallback((el: Element) => {
+    setDrillPath((prev) => (prev[prev.length - 1] === el ? prev : [...prev, el]));
+    setInspectorOpen(true);
+  }, []);
+  const drillTo = useCallback((index: number) => {
+    setDrillPath((prev) => (index < 0 ? [] : prev.slice(0, index + 1)));
+  }, []);
+  const [filmOpen, setFilmOpen] = useState(false);
+  const [vrtOpen, setVrtOpen] = useState(false);
+
+  const keyOfNode = useCallback(
+    (el: Element): string | null => {
+      const c = canvasRef.current;
+      if (!c) return null;
+      const node = c.getNodeOf(el) ?? (el as HTMLElement);
+      const r = c.getNodeRect(node);
+      if (!r) return null;
+      return layout.instances.find((i) => Math.abs(i.rect.x - r.x) < 1 && Math.abs(i.rect.y - r.y) < 1)?.key ?? null;
+    },
+    [layout],
+  );
+  const selectionKey = useMemo(() => {
+    const top = selection[0]?.[0];
+    return top ? keyOfNode(top) : null;
+  }, [selection, keyOfNode]);
+
+  const bridgeRef = useRef<AgentBridge | null>(null);
+  const [agentStatus, setAgentStatus] = useState({ ageMs: 0, marks: 0 });
+  const agentCtxRef = useRef<{ bounds: Rect; nameOf: (el: Element) => string | null }>({
+    bounds: { x: 0, y: 0, width: 0, height: 0 },
+    nameOf: () => null,
+  });
+  agentCtxRef.current = {
+    bounds: layout.bounds,
+    nameOf: (el) => {
+      const k = keyOfNode(el);
+      return k ? layout.instances.find((i) => i.key === k)?.label ?? null : null;
+    },
+  };
+  useEffect(() => {
+    const c = canvasRef.current;
+    if (!c) return;
+    const bridge = startAgentBridge({
+      canvas: c,
+      bounds: () => agentCtxRef.current.bounds,
+      nameOf: (el) => agentCtxRef.current.nameOf(el),
+      onStatus: setAgentStatus,
+    });
+    bridgeRef.current = bridge;
+    return () => {
+      bridge.destroy();
+      bridgeRef.current = null;
+    };
+  }, [canvasEpoch]);
+  useEffect(() => {
+    bridgeRef.current?.publishSoon();
+  }, [mountCount, mutation, layout, canvasEpoch]);
+
+  const filmTarget = useMemo(() => {
+    if (!selectionKey) return null;
+    const inner = nodeElsRef.current.get(selectionKey);
+    const c = canvasRef.current;
+    if (!inner || !c) return null;
+    const node = c.getNodeOf(inner);
+    return node ? { key: selectionKey, nodeEl: node } : null;
+  }, [selectionKey, canvasEpoch, layout]);
+  const film = useFilmstrip(canvasRef.current, filmTarget);
+  const filmRef = useRef(film);
+  filmRef.current = film;
+
+  const forceKeys = useMemo(() => {
+    if (busy || forceAllParam) return layout.instances.map((i) => i.key);
+    const ks = layout.instances.filter((i) => i.animated).map((i) => i.key);
+    if (selectionKey) ks.push(selectionKey);
+    if (film.key) ks.push(film.key);
+    return ks;
+  }, [busy, forceAllParam, layout, selectionKey, film.key]);
+  useEffect(() => {
+    lod.setForceLive(forceKeys);
+  }, [lod, forceKeys]);
+  useEffect(() => {
+    lod.setContext({ mutation, version: registry.version });
+  }, [lod, mutation, registry.version]);
+  const [benchResult, setBenchResult] = useState<BenchResult | null>(null);
+  const [vrtResult, setVrtResult] = useState<VrtResult | null>(null);
+  const [baselines, setBaselines] = useState<BaselineMeta[]>([]);
+  const [baselineResult, setBaselineResult] = useState<BaselineCompareResult | null>(null);
+  const settleRef = useRef<number | null>(null);
+
+  const refreshBaselines = useCallback(() => {
+    void listBaselines()
+      .then(setBaselines)
+      .catch(() => setBaselines([]));
+  }, []);
+  useEffect(() => {
+    refreshBaselines();
+  }, [refreshBaselines]);
+
+  useEffect(() => {
+    startHmrMonitor();
+  }, []);
+
+  useEffect(() => {
+    (window as unknown as Record<string, unknown>).__scLayout = layout;
+  }, [layout]);
+
+  useEffect(() => {
+    const w = window as unknown as Record<string, unknown>;
+    const label = (el: Element) =>
+      el.getAttribute('aria-label') ?? el.getAttribute('role') ?? `${el.tagName.toLowerCase()}.${String((el as HTMLElement).className ?? '').split(' ')[0] ?? ''}`;
+    w.__scInspector = {
+      key: selectionKey,
+      depth: selection.length > 0 || drillPath.length > 0 ? 1 + drillPath.length : 0,
+      drill: drillPath.map(label),
+      sel: (selection[0] ?? []).map((e) => `${e.tagName}.${String((e as HTMLElement).className ?? '').slice(0, 24)}`),
+    };
+    w.__scFilmstrip = {
+      start: (key: string) => {
+        const inner = nodeElsRef.current.get(key);
+        const c = canvasRef.current;
+        const node = inner && c ? c.getNodeOf(inner) : null;
+        if (node) editorApiRef.current?.set([node]);
+        setTimeout(() => filmRef.current.start(), 350);
+      },
+      stop: () => filmRef.current.stop(),
+      frames: () => filmRef.current.frames.length,
+    };
+  }, [selectionKey, selection, drillPath]);
+
+  useEffect(() => {
+    const mq = matchMedia('(prefers-color-scheme: dark)');
+    const onChange = (e: MediaQueryListEvent) => setSystemDark(e.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  useEffect(() => {
+    let raf = 0;
+    let last = performance.now();
+    const tick = (now: number) => {
+      const d = now - last;
+      last = now;
+      if (d > 0 && d < 500) {
+        const inst = 1000 / d;
+        fpsRef.current = fpsRef.current ? fpsRef.current * 0.9 + inst * 0.1 : inst;
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    const id = setInterval(() => {
+      setFps(Math.round(fpsRef.current));
+      setHeap(heapMB());
+      if (canvasRef.current) setStats(canvasRef.current.getStats());
+    }, 500);
+    return () => {
+      cancelAnimationFrame(raf);
+      clearInterval(id);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (layout.instances.length === 0 || mountCount < layout.instances.length) return;
+    let cancelled = false;
+    const start = performance.now();
+    const poll = () => {
+      const c = canvasRef.current;
+      if (!c || cancelled) return;
+      const s = c.getStats();
+      if (s.pending === 0 && (s.needs ?? []).every((x) => x === 0)) {
+        settleRef.current = Math.round(performance.now() - start);
+        (window as unknown as Record<string, unknown>).__scSettleMs = settleRef.current;
+        return;
+      }
+      setTimeout(poll, 100);
+    };
+    poll();
+    return () => {
+      cancelled = true;
+    };
+  }, [mountCount, layout]);
+
+  const handleReady = useCallback(
+    (canvas: CanvasInstance) => {
+      canvasRef.current = canvas;
+      (window as unknown as Record<string, unknown>).__scCanvas = canvas;
+      lod.attach(canvas);
+      setCanvasEpoch((e) => e + 1);
+      if (!cameraRef.current && layout.bounds.width > 0) {
+        canvas.setCamera(fitBounds(layout.bounds, canvas.surface.clientWidth, canvas.surface.clientHeight));
+      }
+      setStats(canvas.getStats());
+    },
+    [layout, lod],
+  );
+
+  const fit = useCallback(() => {
+    const c = canvasRef.current;
+    if (c && layout.bounds.width > 0) {
+      c.setCamera(fitBounds(layout.bounds, c.surface.clientWidth, c.surface.clientHeight));
+    }
+  }, [layout]);
+
+  const switchMode = (next: ModeSetting) => {
+    cameraRef.current = canvasRef.current?.getCamera() ?? cameraRef.current;
+    setModeSetting(next);
+  };
+
+  const onBench = useCallback(async () => {
+    const c = canvasRef.current;
+    if (!c || busy) return;
+    setBusy(true);
+    const w = window as unknown as Record<string, unknown>;
+    const targets = layout.instances.filter((i) => i.storyId === 'glisse/input').slice(0, 2).map((i) => i.rect);
+    const result = await runBench(
+      c,
+      layout.bounds,
+      layout.sections,
+      targets.length ? targets : layout.instances.slice(0, 2).map((i) => i.rect),
+      (w.__scMountMs as number) ?? null,
+      settleRef.current,
+    );
+    setBenchResult(result);
+    setBusy(false);
+  }, [layout, busy]);
+
+  const onVrt = useCallback(
+    async (count = 100) => {
+      const c = canvasRef.current;
+      if (!c || busy) return;
+      setBusy(true);
+      const result = await runVrt(
+        c,
+        layout.instances,
+        count,
+        () => setMutation((m) => m + 1),
+        () => setMutation(0),
+      );
+      setVrtResult(result);
+      setBusy(false);
+    },
+    [layout, busy],
+  );
+
+  const onSaveBaselines = useCallback(
+    async (label: string) => {
+      const c = canvasRef.current;
+      if (!c || busy) return;
+      setBusy(true);
+      await sleep(500);
+      try {
+        for (const inst of layout.instances.slice(0, 100)) {
+          const inner = nodeElsRef.current.get(inst.key);
+          const node = inner ? c.getNodeOf(inner) : null;
+          if (node) await saveBaseline(c, inst, node, label, mutation);
+        }
+        refreshBaselines();
+      } finally {
+        setBusy(false);
+      }
+    },
+    [layout, busy, mutation, refreshBaselines],
+  );
+
+  const onCompareBaselines = useCallback(
+    async (label: string) => {
+      const c = canvasRef.current;
+      if (!c || busy) return;
+      setBusy(true);
+      await sleep(500);
+      try {
+        setBaselineResult(await compareBaselines(c, layout.instances, label));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [layout, busy],
+  );
+
+  const onDeleteBaseline = useCallback(
+    (id: string) => {
+      void deleteBaseline(id).then(refreshBaselines).catch(() => {});
+    },
+    [refreshBaselines],
+  );
+
+  useEffect(() => {
+    const url = new URL(location.href);
+    const set = (k: string, v: string) => (v ? url.searchParams.set(k, v) : url.searchParams.delete(k));
+    set('q', query);
+    set('tags', activeTags.join(','));
+    set('mode', modeSetting === 'auto' ? '' : modeSetting);
+    set('n', n ? String(n) : '');
+    set('cap', cap !== 300 ? String(cap) : '');
+    set('animated', includeAnimated ? '1' : '');
+    set('lod', lodOn ? '' : '0');
+    history.replaceState(null, '', url);
+  }, [query, activeTags, modeSetting, n, cap, includeAnimated, lodOn]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const inInput = e.target instanceof HTMLInputElement;
+      if (e.key === 'Escape') {
+        if (drillPath.length > 0) {
+          setDrillPath((prev) => prev.slice(0, -1));
+          return;
+        }
+        if (selection.length > 0) {
+          editorApiRef.current?.clear();
+          setSelection([]);
+          return;
+        }
+        setQuery('');
+        setActiveTags([]);
+        searchRef.current?.blur();
+        return;
+      }
+      if (inInput) return;
+      if (e.key === '/') {
+        e.preventDefault();
+        searchRef.current?.focus();
+      } else if (e.key === 'f') {
+        fit();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [fit, selection, drillPath]);
+
+  const autoRef = useRef(false);
+  useEffect(() => {
+    if (autoRef.current || mountCount === 0 || mountCount < layout.instances.length) return;
+    const wantVrt = params.get('vrt');
+    const wantBench = params.get('bench');
+    if (!wantVrt && !wantBench) return;
+    autoRef.current = true;
+    const t = setTimeout(() => {
+      void (async () => {
+        const c = canvasRef.current;
+        if (c) {
+          const s0 = performance.now();
+          while (performance.now() - s0 < 15000) {
+            const s = c.getStats();
+            if (s.pending === 0 && (s.needs ?? []).every((x) => x === 0)) break;
+            await new Promise((r) => setTimeout(r, 100));
+          }
+        }
+        if (wantBench) await onBench();
+        if (wantVrt) await onVrt(parseInt(wantVrt, 10) || 100);
+      })();
+    }, 800);
+    return () => clearTimeout(t);
+  }, [mountCount, layout, onBench, onVrt]);
+
+  const shown = Math.min(mountCount, layout.instances.length);
+
+  return (
+    <div className="h-full">
+      <Toolbar
+        query={query}
+        onQuery={setQuery}
+        tags={tags}
+        activeTags={activeTags}
+        onToggleTag={(t) => setActiveTags((prev) => (prev.includes(t) ? prev.filter((x) => x !== t) : [...prev, t]))}
+        modeSetting={modeSetting}
+        onMode={switchMode}
+        onFit={fit}
+        onBench={() => void onBench()}
+        onVrt={() => {
+          setVrtOpen(true);
+          void onVrt();
+        }}
+        busy={busy}
+        searchRef={searchRef}
+        inspectorOpen={inspectorOpen}
+        onToggleInspector={() => setInspectorOpen((v) => !v)}
+        filmOpen={filmOpen}
+        onToggleFilm={() => setFilmOpen((v) => !v)}
+        lodOn={lodOn}
+        onToggleLod={() => setLodOn((v) => !v)}
+      />
+      <div className="fixed inset-x-0 bottom-8 top-12">
+        <CanvasStage
+          key={effectiveMode}
+          mode={effectiveMode}
+          initialCamera={cameraRef.current}
+          background={systemDark ? '#09090b' : '#f4f4f5'}
+          onReady={handleReady}
+        >
+          <EditorBridge
+            onSelection={setSelection}
+            onDrill={onDrill}
+            onApi={(api) => {
+              editorApiRef.current = api;
+            }}
+          />
+          {layout.labels.map((l) => (
+            <CanvasNode key={l.key} x={l.rect.x} y={l.rect.y} width={l.rect.width} height={l.rect.height}>
+              <div className="sc-section-label">{l.text}</div>
+            </CanvasNode>
+          ))}
+          {visibleInstances.map((inst) => (
+            <NodeView
+              key={inst.key}
+              inst={inst}
+              mutation={mutation}
+              live={lodSnap.liveKeys.has(inst.key)}
+              placeholder={lodSnap.placeholders.get(inst.key) ?? null}
+              refractionOff={lodSnap.refractionOffKeys.has(inst.key)}
+              registerNode={registerNode}
+            />
+          ))}
+        </CanvasStage>
+      </div>
+      {filtered.length === 0 && <EmptyState onClear={() => { setQuery(''); setActiveTags([]); }} />}
+      <StatusBar
+        stats={stats}
+        heapMB={heap}
+        fps={fps}
+        shown={shown}
+        total={filtered.length}
+        capped={capped.capped}
+        cap={cap}
+        liveCount={lodSnap.liveKeys.size}
+        placeholderCount={lodSnap.placeholders.size}
+        agentAgeMs={agentStatus.ageMs}
+        agentMarks={agentStatus.marks}
+      />
+      {benchResult && <BenchPanel result={benchResult} onClose={() => setBenchResult(null)} />}
+      {inspectorOpen && canvasRef.current && (
+        <InspectorPanel
+          canvas={canvasRef.current}
+          selection={selection}
+          drillPath={drillPath}
+          zoom={stats ? canvasRef.current.getCamera().zoom : 1}
+          keyOfNode={keyOfNode}
+          onSelect={(layer) => {
+            setDrillPath([]);
+            editorApiRef.current?.set([layer]);
+          }}
+          onDrillTo={drillTo}
+          onClear={() => {
+            editorApiRef.current?.clear();
+            setSelection([]);
+            setDrillPath([]);
+          }}
+          onClose={() => setInspectorOpen(false)}
+        />
+      )}
+      {filmOpen && (
+        <FilmstripPanel
+          state={film}
+          canStart={!!filmTarget}
+          onStart={film.start}
+          onStop={film.stop}
+          onClear={film.clear}
+          onClose={() => setFilmOpen(false)}
+        />
+      )}
+      {vrtOpen && (
+        <VrtPanel
+          result={vrtResult}
+          baselineResult={baselineResult}
+          baselines={baselines}
+          busy={busy}
+          onSaveBaselines={(label) => void onSaveBaselines(label)}
+          onCompare={(label) => void onCompareBaselines(label)}
+          onDeleteBaseline={onDeleteBaseline}
+          onRefreshBaselines={refreshBaselines}
+          onClose={() => {
+            setVrtOpen(false);
+            setVrtResult(null);
+            setBaselineResult(null);
+          }}
+        />
+      )}
+    </div>
+  );
+}
