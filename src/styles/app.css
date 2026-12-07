@@ -172,6 +172,19 @@ body {
   justify-content: center;
 }
 
+.sc-portal-host {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  pointer-events: none;
+}
+
+.sc-portal-host [data-toplayer-backdrop],
+.sc-portal-host [data-toplayer-panel],
+.sc-portal-host [data-toplayer-trigger] {
+  pointer-events: auto;
+}
+
 .sc-section-label {
   display: flex;
   align-items: center;

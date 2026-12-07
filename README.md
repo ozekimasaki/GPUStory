@@ -2,7 +2,7 @@
 
 全コンポーネント・全状態を1枚の無限キャンバスに並べ、そのまま操作し、ローカルでビジュアル差分検証できる UI カタログ。[gpucanvas](https://github.com/berkantay/gpucanvas)（WebGPU + Chrome の HTML-in-Canvas）上に、テーマ × 状態 × 画面幅 × ロケールのマトリクスを自動展開する。
 
-Phase 5（ロケール軸）まで実装済み。企画書「次世代Storybook（StoryCanvas）」に基づく。
+Phase 6（トップレイヤー / ポータル）まで実装済み。企画書「次世代Storybook（StoryCanvas）」に基づく。
 
 ## 起動
 
@@ -36,7 +36,8 @@ GPU パスは Chrome 157 以降（デスクトップ）で既定動作。非対�
 ## 構成
 
 - `src/canvas/` — gpucanvas への import をここに封じ込めるアダプタ層（v0.7 の API 変動対策）。カメラ補間・snapshotFallback（SnapDOM）
-- `src/stories/` — 独自軽量ストーリー形式（`defineStory`）・CSF アダプタ（`csf.ts`、`*.stories.tsx`）・glob ローダー（HMR 自己 accept）・合成ストレス生成
+- `src/stories/` — 独自軽量ストーリー形式（`defineStory`）・CSF アダプタ（`csf.ts`、`*.stories.tsx`）・glob ローダー（HMR 自己 accept）・合成ストレス生成・ノード内ポータル（`StoryPortal.tsx`）
+- `src/components/toplayer.tsx` — セル内トップレイヤー部品（`CellDialog` / `CellSheet` / `CellPopover`、バックドロップ含む）
 - `src/matrix/` — 直積展開（variant × theme × width × locale）・宣言寸法による決定論的グリッド・フィルタ
 - `src/shell/` — Toolbar / StatusBar / EmptyState / 計測パネル / StoryFrame（`data-theme` + `.dark` + `isolation:isolate` + マーク済み backdrop）
 - `src/agent/bridge.ts` — `createAgentView` の view 公開（debounce 800ms）・MCP リクエストのポーリング（500ms）・`createMarks` の復元
@@ -65,6 +66,7 @@ EOF
 ```
 
 - ロケール軸: `?mode=gpu&tags=locale&force=1` → `window.__scLayout` と `.sc-frame-content` を `page.evaluate()` で検査
+- トップレイヤー: `?mode=gpu&tags=toplayer&force=1` → `[data-toplayer]` / `[data-toplayer-panel]` の `getElementRect`（寸法・重なり）と `canvas.snapshot` の画素サンプル／差分（描画証明）を検査
 - VRT 100: `?mode=gpu&vrt=100&force=1` → `window.storycanvasVrt`
 - DOM 300: `?mode=dom&n=300&bench=1` → `window.storycanvasBench`
 - コンソール error・例外・HTTP 4xx は CDP（`Runtime.consoleAPICalled` / `Runtime.exceptionThrown` / `Network.responseReceived`）で収集し 0 件を確認
@@ -309,11 +311,47 @@ theme × width に locale を加え、`variant × theme × width × locale` の�
 
 証拠: `../GPUStory-verify/phase5/egolite/`（verify.json / locale-matrix.png）、`../GPUStory-verify/phase5/`（locale-verify.json / vrt-parallel.json / dom300-smoke.json / locale-matrix.png）。
 
+## Phase 6（2026-12-07）: トップレイヤー / ポータル
+
+Dialog / Sheet / Popover をスナップショットに載せる。gpucanvas の snapshot はノード部分木のラスタライズなので、ブラウザの真のトップレイヤー（`showModal()` / Popover API）や `document.body` への portal は原理的に写らない。そこでセル内にポータルホストを作り、そこへオーバーレイを描く「セルスコープのトップレイヤー」で実装した。既存ストーリー・VRT には影響しないオプトイン方式。
+
+### 実装
+
+| 項目 | 内容 |
+|---|---|
+| ポータル基盤 | `src/stories/StoryPortal.tsx` — セル内容に `[data-toplayer-host]` を置き `createPortal` で送る。host は `absolute inset-0 / z-index:10 / pointer-events:none`、パネル・バックドロップ・トリガーのみ `pointer-events:auto` |
+| 部品 | `src/components/toplayer.tsx` — `CellDialog`（`role=dialog|alertdialog` + バックドロップ）、`CellSheet`（右シート）、`CellPopover`（アンカー付き・バックドロップなし） |
+| デモ | `src/stories/demo/toplayer.story.tsx` — Dialog / Confirm / Sheet / Popover / Interactive（`useState` で開閉）。height 224、幅 375/768 × テーマ 2 |
+| 描画 | オーバーレイはノード内の実 DOM。`absolute` + DOM 順（paint 順）で重なりを決定し、`showModal()` は使わない |
+
+標準 Storybook のように `document.body` へ出す Radix/floating-ui 既定の portal を使う場合は、`container` をセル内ホストへ差し替える必要がある。
+
+### 検証結果（2026-12-07・ego lite / ego-browser nodejs / 1600×900 / DPR1）
+
+`?mode=gpu&tags=toplayer&force=1` で CDP 収集（console / exception / HTTP）付きで検査。実出力: `../GPUStory-verify/phase6/verify.json`。
+
+| 検証 | 実測 | 判定 |
+|---|---|---|
+| 展開 | 20 インスタンス（5 variant × theme 2 × width 2） | **合格** |
+| 寸法 | 全パネルがフレーム本体（`getElementRect`）内。dialog / confirm / sheet のバックドロップは body と一致（±1.5px）、popover は body 基準 (16, 64) に固定 | **合格** |
+| 重なり | パネルはバックドロップの後に描画（DOM 順 FOLLOWING）、z-index は auto で paint 順に従う | **合格** |
+| 描画証明 | パネル画素 light = rgb(255,255,255) / dark = rgb(23,23,23)。オーバーレイを非表示にすると 768×224 セルの snapshot が changed 172,032px（bounds 768×224）変化 | **合格**（snapshot 内に実在） |
+| 操作（DOM モード） | Cancel クリックでオーバーレイ消滅・「Open dialog」出現、クリックで再表示（実マウス入力） | **合格** |
+| コンソール / 例外 / HTTP 4xx | CDP シグナル 0 件・in-page エラー 0 件 | **合格** |
+| VRT 100 回帰（3 run） | 7,245 / 7,151 / 7,295 ms → 中央値 **7,245 ms**（changed 100/100）。初回バッチでは 1 run 18.4 s の外れ値あり（中央値 9,387）。再実行で安定 | **合格** |
+| DOM 300 回帰（3 run） | 59.3 / 61.2 / 62.4 fps → 中央値 **61.2 fps**（p95 33.4–40.8 ms）。定常 13 run の中央値 61.3 fps | **合格**（≥60）だが余裕は小さい |
+
+注記:
+- DOM 300 はバッチにより中央値 59.6 fps まで下がる回があった。A/B（toplayer ストーリーを一時退避）でも 43.9 fps まで落ちたため、変動は環境要因が支配的。Phase 5 の 68.4 fps からは約 7 fps 低く、jank は 16% → 25–27% に増えた。新規 20 セルの全画面バックドロップ／影が寄与し得るため、性能余裕は今後の課題
+- 初回計測バッチでは VRT の 1 run・DOM の 1 run がコールドスタートで大きく外れる（25 fps 台）。計測はウォームアップ 1 回を捨てて中央値で判定した
+
+証拠: `../GPUStory-verify/phase6/`（verify.json / regression-rerun.json / dom-clean.json / dom-shadow-md.json / dom-ab-without.json / dom-final.json / toplayer-gpu.png / toplayer-final.png / dom-interactive-reopened.png）
+
 ## 既知の制約
 
 - **glisse のアイドル CPU**: glisse コンポーネントはインスタンス毎の rAF / ResizeObserver を持つ。gpucanvas のパーク（`content-visibility:hidden`）と組み合わせるとジオメトリ変化がフィードバックループになり、数百インスタンスでアイドル時も CPU を消費する（実測: 192 glisse インスタンスありで renderer ~110%、stress のみで ~18%／uncapped rAF 環境）。`?lod=1` の合成プレースホルダは overview で全 glisse を unmount するため idle 4.5% まで下がるが、overview はスケルトン近似になる。KPI のキャンバス性能は stress のみの系列でも併記する
 - **filmstrip は gpucanvas `recordFilmstrip` を使わず固定間隔キャプチャ**: upstream 実装は MutationObserver の沈黙（settleMs）で frame を確定するが、glisse が属性を連続更新するため沈黙がほぼ来ず frames=1 に張り付く。`useFilmstrip` は 500ms 間隔で `canvas.snapshot(scale 0.25)` を直接取得（max 30、in-flight 1本）
 - **DOM snapshot の忠実度**: SnapDOM（foreignObject）は liquid glass の blend / 屈折を完全再現しない。DOM モードの VRT は参考値
-- **top-layer / portal 系は MVP 除外**: Dialog / Modal / Sheet（native `<dialog>` top-layer）、Combobox / ContextMenu（body portal）はスナップショットに写らないためマトリクスに含めない
+- **トップレイヤーはセルスコープで実装**: `showModal()`・Popover API・`document.body` への portal はブラウザのトップレイヤー／ボディ側に出てノード部分木の外になり、snapshot（ノード単位ラスタライズ）に写らない。Phase 6 では `StoryPortal` + `CellDialog` / `CellSheet` / `CellPopover`（`absolute`）でエミュレートし snapshot・VRT の対象にした。第三者コンポーネントの body portal を使う場合は `container` をセル内ホストへ差し替える。`position: fixed` は gpucanvas の仕様どおりノード基準になる
 - **モード切替は再マウント**: `<GpuCanvas>` の options は生成時固定のため `key` 再マウントで切替。カメラは復元するがコンポーネント状態はリセットされる
 - gpucanvas は v0.7 で API 変動の可能性あり。アダプタ層以外から gpucanvas を import しないこと
