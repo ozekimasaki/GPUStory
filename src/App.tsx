@@ -6,6 +6,7 @@ import type { PlaceholderEntry } from './canvas/lod';
 import { fitBounds } from './canvas/camera';
 import { diffImages, supportsGpuCanvas } from './canvas/adapter';
 import type { Camera, GpuCanvas as CanvasInstance, GpuCanvasStats, Layer, Rect } from './canvas/adapter';
+import { applyEdits, mergeEdits, type ElementEdit } from './canvas/edits';
 import { StoryFrame } from './shell/StoryFrame';
 import { Toolbar, type ModeSetting } from './shell/Toolbar';
 import { StatusBar } from './shell/StatusBar';
@@ -95,6 +96,7 @@ const NodeView = memo(function NodeView({
     <CanvasNode x={inst.rect.x} y={inst.rect.y} width={inst.rect.width} height={inst.rect.height}>
       <div
         ref={refCb}
+        data-sc-key={inst.key}
         data-glisse-refraction={refractionOff ? 'off' : undefined}
         style={{ width: '100%', height: '100%' }}
       >
@@ -207,6 +209,11 @@ export function App() {
   const [selection, setSelection] = useState<Layer[]>([]);
   const [drillPath, setDrillPath] = useState<Element[]>([]);
   const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [editOn, setEditOn] = useState(() => params.get('edit') === '1');
+  const [edits, setEdits] = useState<Record<string, ElementEdit[]>>({});
+  const onEditCommit = useCallback((items: { key: string; edit: ElementEdit }[]) => {
+    setEdits((prev) => mergeEdits(prev, items));
+  }, []);
   const onDrill = useCallback((el: Element) => {
     setDrillPath((prev) => (prev[prev.length - 1] === el ? prev : [...prev, el]));
     setInspectorOpen(true);
@@ -282,8 +289,9 @@ export function App() {
     const ks = layout.instances.filter((i) => i.animated).map((i) => i.key);
     if (selectionKey) ks.push(selectionKey);
     if (film.key) ks.push(film.key);
+    ks.push(...Object.keys(edits));
     return ks;
-  }, [busy, forceAllParam, layout, selectionKey, film.key]);
+  }, [busy, forceAllParam, layout, selectionKey, film.key, edits]);
   useEffect(() => {
     lod.setForceLive(forceKeys);
   }, [lod, forceKeys]);
@@ -312,6 +320,22 @@ export function App() {
   useEffect(() => {
     (window as unknown as Record<string, unknown>).__scLayout = layout;
   }, [layout]);
+
+  useEffect(() => {
+    setSelection([]);
+    setDrillPath([]);
+    editorApiRef.current?.clear();
+  }, [editOn]);
+
+  // 編集結果は UI 状態として持ち、マウント・テーマ変異のたびに同じ要素へ戻す。
+  useEffect(() => {
+    (window as unknown as Record<string, unknown>).__scEdits = edits;
+    for (const [key, list] of Object.entries(edits)) {
+      const inner = nodeElsRef.current.get(key);
+      const content = inner?.querySelector('.sc-frame-content');
+      if (content) applyEdits(content, list);
+    }
+  }, [edits, mountCount, mutation, canvasEpoch]);
 
   useEffect(() => {
     const w = window as unknown as Record<string, unknown>;
@@ -502,12 +526,14 @@ export function App() {
     set('cap', cap !== 300 ? String(cap) : '');
     set('animated', includeAnimated ? '1' : '');
     set('lod', lodOn ? '' : '0');
+    set('edit', editOn ? '1' : '');
     history.replaceState(null, '', url);
-  }, [query, activeTags, modeSetting, n, cap, includeAnimated, lodOn]);
+  }, [query, activeTags, modeSetting, n, cap, includeAnimated, lodOn, editOn]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const inInput = e.target instanceof HTMLInputElement;
+      const t = e.target as HTMLElement | null;
+      const inInput = t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || !!t?.isContentEditable;
       if (e.key === 'Escape') {
         if (drillPath.length > 0) {
           setDrillPath((prev) => prev.slice(0, -1));
@@ -529,6 +555,8 @@ export function App() {
         searchRef.current?.focus();
       } else if (e.key === 'f') {
         fit();
+      } else if (e.key === 'e') {
+        setEditOn((v) => !v);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -586,6 +614,8 @@ export function App() {
         onToggleFilm={() => setFilmOpen((v) => !v)}
         lodOn={lodOn}
         onToggleLod={() => setLodOn((v) => !v)}
+        editOn={editOn}
+        onToggleEdit={() => setEditOn((v) => !v)}
       />
       <div className="fixed inset-x-0 bottom-8 top-12">
         <CanvasStage
@@ -598,6 +628,8 @@ export function App() {
           <EditorBridge
             onSelection={setSelection}
             onDrill={onDrill}
+            edit={editOn}
+            onEdits={onEditCommit}
             onApi={(api) => {
               editorApiRef.current = api;
             }}
@@ -633,6 +665,7 @@ export function App() {
         placeholderCount={lodSnap.placeholders.size}
         agentAgeMs={agentStatus.ageMs}
         agentMarks={agentStatus.marks}
+        editOn={editOn}
       />
       {benchResult && <BenchPanel result={benchResult} onClose={() => setBenchResult(null)} />}
       {inspectorOpen && canvasRef.current && (

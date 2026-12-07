@@ -2,7 +2,7 @@
 
 全コンポーネント・全状態を1枚の無限キャンバスに並べ、そのまま操作し、ローカルでビジュアル差分検証できる UI カタログ。[gpucanvas](https://github.com/berkantay/gpucanvas)（WebGPU + Chrome の HTML-in-Canvas）上に、テーマ × 状態 × 画面幅 × ロケールのマトリクスを自動展開する。
 
-Phase 6（トップレイヤー / ポータル）まで実装済み。企画書「次世代Storybook（StoryCanvas）」に基づく。
+Phase 7（編集モード / セル内 drag・resize）まで実装済み。企画書「次世代Storybook（StoryCanvas）」に基づく。
 
 ## 起動
 
@@ -30,12 +30,13 @@ GPU パスは Chrome 157 以降（デスクトップ）で既定動作。非対�
 | `lodp=1` | LOD を snapshot プレースホルダ方式に切替（既定は合成プレースホルダ） |
 | `lodr=0.5` | snapshot キャプチャの scale（spike 用） |
 | `lodc=1` | snapshot キャプチャを直列化（spike 用） |
+| `edit=1` | 編集モードを ON（セル内容の drag / resize。既定 off） |
 
-キーボード: `/` 検索フォーカス、`f` 全体フィット、`Esc` フィルタクリア。
+キーボード: `/` 検索フォーカス、`f` 全体フィット、`e` 編集モード切替、`Esc` 選択解除 → フィルタクリア。
 
 ## 構成
 
-- `src/canvas/` — gpucanvas への import をここに封じ込めるアダプタ層（v0.7 の API 変動対策）。カメラ補間・snapshotFallback（SnapDOM）
+- `src/canvas/` — gpucanvas への import をここに封じ込めるアダプタ層（v0.7 の API 変動対策）。カメラ補間・snapshotFallback（SnapDOM）・EditorBridge（inspect / edit の切替）・edits（編集状態の path 差分と再適用）
 - `src/stories/` — 独自軽量ストーリー形式（`defineStory`）・CSF アダプタ（`csf.ts`、`*.stories.tsx`）・glob ローダー（HMR 自己 accept）・合成ストレス生成・ノード内ポータル（`StoryPortal.tsx`）
 - `src/components/toplayer.tsx` — セル内トップレイヤー部品（`CellDialog` / `CellSheet` / `CellPopover`、バックドロップ含む）
 - `src/matrix/` — 直積展開（variant × theme × width × locale）・宣言寸法による決定論的グリッド・フィルタ
@@ -69,6 +70,7 @@ EOF
 - トップレイヤー: `?mode=gpu&tags=toplayer&force=1` → `[data-toplayer]` / `[data-toplayer-panel]` の `getElementRect`（寸法・重なり）と `canvas.snapshot` の画素サンプル／差分（描画証明）を検査
 - VRT 100: `?mode=gpu&vrt=100&force=1` → `window.storycanvasVrt`
 - DOM 300: `?mode=dom&n=300&bench=1` → `window.storycanvasBench`
+- 編集モード: `?q=demo/locale&mode=gpu&edit=1&force=1` → セル中心を CDP `Input.dispatchMouseEvent` の `clickCount: 2` でダブルクリック → `page.mouse` でドラッグ / se ハンドルで resize → `window.__scEdits` と `getElementRect` の変化を検査。`page.mouse.click` の 2 回呼び出しは dblclick にならない（実測）
 - コンソール error・例外・HTTP 4xx は CDP（`Runtime.consoleAPICalled` / `Runtime.exceptionThrown` / `Network.responseReceived`）で収集し 0 件を確認
 
 補助スクリプト（puppeteer-core + 実 Chrome）は `node scripts/verify-kpi.mjs` / `node scripts/verify-csf.mjs` / `node scripts/verify-locale.mjs` に残しているが、合否の主証拠は ego lite の実行結果とし、成果物は `../GPUStory-verify/` に保存する。
@@ -347,11 +349,60 @@ Dialog / Sheet / Popover をスナップショットに載せる。gpucanvas の
 
 証拠: `../GPUStory-verify/phase6/`（verify.json / regression-rerun.json / dom-clean.json / dom-shadow-md.json / dom-ab-without.json / dom-final.json / toplayer-gpu.png / toplayer-final.png / dom-interactive-reopened.png）
 
+## Phase 7（2026-12-07）: 編集モード（セル内 drag / resize）
+
+inspection only だった操作を、セル内容の実 DOM を gpucanvas エディタで直接移動・リサイズできる編集モードへ拡張した。既定は OFF（Toolbar「Edit」/ キー `e` / `?edit=1`）で、閲覧・VRT の既定挙動には影響しない。編集結果はストーリー args ではなく React の UI 状態に保持し、再マウント後に再適用する最小実装。
+
+### 実装
+
+| 項目 | 内容 |
+|---|---|
+| 編集エンジン | gpucanvas `useEditor` の編集設定（`pick` + `trigger:'click'` + `onTransform`）。ダブルクリックでセル内容へドリルし、選択レイヤーをドラッグ移動・8 ハンドルでリサイズ。スナップはエディタ既定（ON） |
+| ピック | `pickContent()` — `.sc-frame-content` の内側だけを対象に祖先を outer 優先で返す。フレーム枠・バックドロップは選択不可、ノード（セル）自体の move/resize は対象外 |
+| 適用 | `applyTransform(canvas, event)` をそのまま使用（`style.translate` と `width`/`height` に反映） |
+| 保持 | `src/canvas/edits.ts` — `ElementEdit { path, translate, width, height }`。`.sc-frame-content` からの子インデックス path で識別し、React の UI 状態 `edits` に保持。GPU↔DOM 再マウント後に再適用（`window.__scEdits` で参照可） |
+| LOD | 編集済みインスタンスは `forceKeys` に入れて live を維持 |
+| 入口 | Toolbar「Edit」/ キー `e` / `?edit=1`。ON 時は StatusBar に操作ヒント。OFF に戻すと選択・ドリル状態をクリア |
+
+### 検証結果（2026-12-07・ego lite / ego-browser nodejs / 1600×900 / DPR1）
+
+実出力: `../GPUStory-verify/phase7/verify-edit.json`（操作）・`regression.json`（回帰）。
+
+| 検証 | 実測 | 判定 |
+|---|---|---|
+| ドリル（GPU） | セル中心を CDP dblclick → 選択ピル `343 × 65`（story root を選択） | **合格** |
+| 移動（GPU） | スクリーン +80/+40 ドラッグ → world rect x 33→253.97, y 96.75→192、translate `220.968px 95.25px`、`__scEdits` に path `[0]` を記録 | **合格** |
+| リサイズ（GPU） | se ハンドル +60/+40 → world width 343→508.72、inline `width: 508.726px` / `height: 174.984px` | **合格** |
+| 移動・リサイズ（DOM） | 同手順で translate `-138.105px 95.25px`（world x 33→-105.1）、リサイズで width 481.11 | **合格** |
+| 保持 | GPU で編集 → DOM へ切替 → GPU へ戻しても translate `220.968px 95.25px` で再適用 | **合格** |
+| 副作用 | 未編集の隣接 3 セルは translate 空のまま | **合格** |
+| コンソール / 例外 / HTTP 4xx | 編集ラン 2 本（CDP イベント 815 / 685 件走査）で 0 件 | **合格** |
+| VRT 100 回帰（3 run） | 7,258 / 6,638 / 6,878 ms → 中央値 **6,878 ms**（changed 100/100） | **合格**（Phase 6 の 7,245 ms と同等） |
+| DOM 300 回帰（編集 OFF 3 run） | 64.8 / 64.9 / 62.4 fps → 中央値 **64.8 fps** | **合格** |
+| DOM 300 回帰（編集 ON 3 run） | 64.1 / 63.1 / 63.3 fps → 中央値 **63.3 fps** | **合格**（寄与は約 1.5 fps / 2%） |
+
+注記:
+- Phase 6 で観測した DOM 300 の 61.2 fps は、今回は同じ URL で編集 OFF でも 64.8 fps だった。編集モードの寄与（−1.5 fps）より環境変動の方が大きい。Phase 6 の A/B でも環境要因が支配的だった
+- リサイズは inline height も設定するが、セル内レイアウトが高さを制約する場合は `getElementRect` の高さが変わらない（GPU 実測で height 64.5 のまま）。移動・リサイズ後のセル外へのはみ出しはクランプしない
+- ダブルクリックはブラウザの dblclick として送る必要がある。ego lite の `page.mouse.click` 2 回では dblclick にならず（実測 dblclick=0）、CDP `Input.dispatchMouseEvent` の `clickCount: 2` で通る
+
+### 残項目（仕様の空白として未実装）
+
+- スナップ: gpucanvas エディタ既定（ON、近傍エッジ/中心へ吸着）。カスタムスナップ・OFF 切替 UI はなし
+- 最小サイズ: エディタ既定の 1px。実用最小・アスペクト比固定はなし
+- 複数選択: なし（marquee OFF、単一レイヤーのみ）
+- セル（ノード）自体の移動・リサイズ: なし（内容のみ）
+- 保持: セッション内の UI 状態のみ。リロードで消え、story args・ファイルへは書き戻さない
+- はみ出し: 移動・リサイズ後のセル内クリップ・自動整列はなし
+
+証拠: `../GPUStory-verify/phase7/`（verify-edit.json / regression.json / gpu-verify.png / dom-verify.png）
+
 ## 既知の制約
 
 - **glisse のアイドル CPU**: glisse コンポーネントはインスタンス毎の rAF / ResizeObserver を持つ。gpucanvas のパーク（`content-visibility:hidden`）と組み合わせるとジオメトリ変化がフィードバックループになり、数百インスタンスでアイドル時も CPU を消費する（実測: 192 glisse インスタンスありで renderer ~110%、stress のみで ~18%／uncapped rAF 環境）。`?lod=1` の合成プレースホルダは overview で全 glisse を unmount するため idle 4.5% まで下がるが、overview はスケルトン近似になる。KPI のキャンバス性能は stress のみの系列でも併記する
 - **filmstrip は gpucanvas `recordFilmstrip` を使わず固定間隔キャプチャ**: upstream 実装は MutationObserver の沈黙（settleMs）で frame を確定するが、glisse が属性を連続更新するため沈黙がほぼ来ず frames=1 に張り付く。`useFilmstrip` は 500ms 間隔で `canvas.snapshot(scale 0.25)` を直接取得（max 30、in-flight 1本）
 - **DOM snapshot の忠実度**: SnapDOM（foreignObject）は liquid glass の blend / 屈折を完全再現しない。DOM モードの VRT は参考値
 - **トップレイヤーはセルスコープで実装**: `showModal()`・Popover API・`document.body` への portal はブラウザのトップレイヤー／ボディ側に出てノード部分木の外になり、snapshot（ノード単位ラスタライズ）に写らない。Phase 6 では `StoryPortal` + `CellDialog` / `CellSheet` / `CellPopover`（`absolute`）でエミュレートし snapshot・VRT の対象にした。第三者コンポーネントの body portal を使う場合は `container` をセル内ホストへ差し替える。`position: fixed` は gpucanvas の仕様どおりノード基準になる
+- **編集モードはセッション内保持**: `?edit=1` / `e` / Toolbar「Edit」で ON。セル内容のみ移動・リサイズでき（ノード自体は不可）、結果は React の UI 状態で GPU↔DOM 再マウントをまたいで保持されるが、リロードや story args には反映されない。スナップはエディタ既定 ON、最小 1px、複数選択なし。Phase 7 の残項目を参照
 - **モード切替は再マウント**: `<GpuCanvas>` の options は生成時固定のため `key` 再マウントで切替。カメラは復元するがコンポーネント状態はリセットされる
 - gpucanvas は v0.7 で API 変動の可能性あり。アダプタ層以外から gpucanvas を import しないこと

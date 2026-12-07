@@ -1,5 +1,5 @@
 import type { ReactNode, RefObject } from 'react';
-import { Film, Gauge, GitCompare, Layers, Maximize, ScanSearch, Search } from 'lucide-react';
+import { Film, Gauge, GitCompare, Layers, Maximize, Pencil, ScanSearch, Search } from 'lucide-react';
 
 export type ModeSetting = 'auto' | 'gpu' | 'dom';
 
@@ -22,6 +22,8 @@ interface ToolbarProps {
   onToggleFilm: () => void;
   lodOn: boolean;
   onToggleLod: () => void;
+  editOn: boolean;
+  onToggleEdit: () => void;
 }
 
 const border = { borderColor: 'light-dark(#e4e4e7,#27272a)' };
@@ -45,6 +47,8 @@ export function Toolbar({
   onToggleFilm,
   lodOn,
   onToggleLod,
+  editOn,
+  onToggleEdit,
 }: ToolbarProps) {
   const modeButton = (value: ModeSetting, label: string) => (
     <button
@@ -121,6 +125,7 @@ export function Toolbar({
       </div>
       {actionButton('Fit', <Maximize size={13} aria-hidden />, onFit)}
       {actionButton('Inspect', <ScanSearch size={13} aria-hidden />, onToggleInspector, false, inspectorOpen)}
+      {actionButton('Edit', <Pencil size={13} aria-hidden />, onToggleEdit, false, editOn)}
       {actionButton('Film', <Film size={13} aria-hidden />, onToggleFilm, false, filmOpen)}
       {actionButton('LOD', <Layers size={13} aria-hidden />, onToggleLod, false, lodOn)}
       {actionButton('Bench', <Gauge size={13} aria-hidden />, onBench, busy)}

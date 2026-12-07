@@ -12,9 +12,10 @@ interface StatusBarProps {
   placeholderCount: number;
   agentAgeMs?: number;
   agentMarks?: number;
+  editOn?: boolean;
 }
 
-export function StatusBar({ stats, heapMB, fps, shown, total, capped, cap, liveCount, placeholderCount, agentAgeMs, agentMarks }: StatusBarProps) {
+export function StatusBar({ stats, heapMB, fps, shown, total, capped, cap, liveCount, placeholderCount, agentAgeMs, agentMarks, editOn }: StatusBarProps) {
   return (
     <footer
       className="fixed inset-x-0 bottom-0 z-10 flex h-8 items-center gap-3 overflow-x-auto border-t px-3 font-mono text-[11px] text-[light-dark(#71717a,#a1a1aa)]"
@@ -37,6 +38,11 @@ export function StatusBar({ stats, heapMB, fps, shown, total, capped, cap, liveC
         <span className="shrink-0">agent={(Math.round(agentAgeMs / 100) / 10).toFixed(1)}s</span>
       )}
       {agentMarks !== undefined && agentMarks > 0 && <span className="shrink-0">marks={agentMarks}</span>}
+      {editOn && (
+        <span className="shrink-0 rounded px-1.5 py-0.5 font-sans text-[light-dark(#1d4ed8,#93c5fd)]" style={{ background: 'light-dark(#eff6ff,#172554)' }}>
+          Edit: セルをダブルクリック → ドラッグで移動 / ハンドルでリサイズ（Esc で選択解除）
+        </span>
+      )}
       <span className="ml-auto shrink-0">表示 {shown} / {total}</span>
     </footer>
   );
