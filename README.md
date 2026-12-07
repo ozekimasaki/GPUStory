@@ -2,7 +2,7 @@
 
 全コンポーネント・全状態を1枚の無限キャンバスに並べ、そのまま操作し、ローカルでビジュアル差分検証できる UI カタログ。[gpucanvas](https://github.com/berkantay/gpucanvas)（WebGPU + Chrome の HTML-in-Canvas）上に、テーマ × 状態 × 画面幅のマトリクスを自動展開する。
 
-Phase 3（agent bridge / 注釈 / MCP サーバー）まで実装済み。企画書「次世代Storybook（StoryCanvas）」に基づく。
+Phase 4（CSF アダプタ）まで実装済み。企画書「次世代Storybook（StoryCanvas）」に基づく。
 
 ## 起動
 
@@ -36,7 +36,7 @@ GPU パスは Chrome 157 以降（デスクトップ）で既定動作。非対�
 ## 構成
 
 - `src/canvas/` — gpucanvas への import をここに封じ込めるアダプタ層（v0.7 の API 変動対策）。カメラ補間・snapshotFallback（SnapDOM）
-- `src/stories/` — 独自軽量ストーリー形式（`defineStory`）・glob ローダー（HMR 自己 accept）・合成ストレス生成
+- `src/stories/` — 独自軽量ストーリー形式（`defineStory`）・CSF アダプタ（`csf.ts`、`*.stories.tsx`）・glob ローダー（HMR 自己 accept）・合成ストレス生成
 - `src/matrix/` — 直積展開・宣言寸法による決定論的グリッド・フィルタ
 - `src/shell/` — Toolbar / StatusBar / EmptyState / 計測パネル / StoryFrame（`data-theme` + `.dark` + `isolation:isolate` + マーク済み backdrop）
 - `src/agent/bridge.ts` — `createAgentView` の view 公開（debounce 800ms）・MCP リクエストのポーリング（500ms）・`createMarks` の復元
@@ -46,12 +46,13 @@ GPU パスは Chrome 157 以降（デスクトップ）で既定動作。非対�
 - `src/components/ui/` — shadcn/ui コピー6種（card / input / badge / alert / checkbox / skeleton）
 - `scripts/verify-kpi.mjs` — 実 Chrome 接続の KPI 検証スイート（puppeteer-core）
 
-ストーリーは `src/stories/**/*.story.tsx` の `meta` を自動収集。CSF アダプタは `StorySource` インターフェースのみ用意（実装は後続フェーズ）。
+ストーリーは `src/stories/**/*.story.tsx`（ネイティブの `meta`）と `src/stories/**/*.stories.tsx`（CSF）を自動収集する。CSF の対応範囲は Phase 4 を参照。
 
 ## 検証
 
 ```sh
 node scripts/verify-kpi.mjs   # 実 Chrome 157+ が必要。結果は ../GPUStory-verify/ に保存
+node scripts/verify-csf.mjs   # CSF アダプタ検証（dev サーバー + 実 Chrome）。結果は ../GPUStory-verify/phase4/
 ```
 
 UI のゴールデンパス（検索・タグ・0件・タイピング・モード切替・DOM cap）は ego-browser で駆動し、スクリーンショットを `../GPUStory-verify/` に保存済み。
@@ -202,6 +203,66 @@ dev 中は `node mcp/server.mjs --base http://localhost:5174`（`STORYCANVAS_URL
 - 注釈マークは VRT のキャプチャと重なり得るため、ベースライン比較の前後では `marks` が空であることを確認する
 
 証拠: `../GPUStory-verify/phase3/`（mcp-run.json / w5-mark-pin.png / w5-mark-reload.png / w6-capture.png / pack.log / kpi3-run.log）
+
+## Phase 4（2026-12-07）: CSF アダプタ
+
+Storybook の CSF（Component Story Format）を読み込み、ネイティブ形式と並べてマトリクスに展開する。`src/stories/**/*.stories.tsx` を glob し、`src/stories/csf.ts` が `StoryMeta` へ変換する。Storybook 本体や型パッケージへの依存はない。
+
+### 対応サブセット
+
+| 機能 | 対応 | 備考 |
+|---|---|---|
+| CSF3（default export + named export オブジェクト） | 対応 | `title` / `component` / `args` / `render` / `decorators` / `tags` |
+| CSF2（関数 export + 付与プロパティ） | 対応 | `.args` / `.storyName` / `.parameters` / `.decorators` / `.render` |
+| args | 対応 | `meta.args` → story `args` の順で上書き |
+| render の優先順位 | 対応 | story `render` → 関数 export → meta `render` → `component` |
+| decorators | 対応 | meta → story の順に外側から適用。`(Story, context)` 形式 |
+| includeStories / excludeStories | 対応 | `string[]` / `RegExp` |
+| 寸法・軸の宣言 | 対応 | `parameters.storycanvas = { height, heightAt, widths, themes, backdrop }`。既定 height 180 / widths 375,768 / themes light,dark |
+| argTypes・controls | 非対応 | 引数編集 UI は持たず、args の静的展開のみ |
+| play / loaders / beforeRender | 非対応 | インタラクションテストは対象外 |
+| globals・ロケール | 非対応 | `context.globals` は `theme` と `width` のみ供給 |
+
+### 例
+
+```tsx
+// src/stories/csf/glass-button.stories.tsx（抜粋）
+const meta = {
+  title: 'CSF/Glass Button',
+  component: Button,
+  args: { variant: 'glass' },
+  decorators: [(Story) => <div style={{ padding: 12 }}><Story /></div>],
+  parameters: { storycanvas: { height: 96 } },
+  excludeStories: ['sharedArgs'],
+};
+export default meta;
+export const Glass = { args: { children: 'Continue' } };
+export const Filled = { name: 'Filled', args: { variant: 'filled', children: 'Save changes' } };
+export const CustomRender = {
+  args: { variant: 'filled', size: 'lg' },
+  render: (args) => <Button {...args}>Deploy</Button>,
+};
+```
+
+### 検証結果（2026-12-07・実 Chrome 158 / 1600×900 / DPR1）
+
+| 検証 | 実測 | 判定 |
+|---|---|---|
+| 展開数 | 2 story / 8 variant × theme 2 × width 2 = **32 インスタンス**（`?tags=csf`） | **合格** |
+| 表示名 | CSF3 `name`（`Outline (custom name)`）と CSF2 `storyName`（`Destructive (storyName)`）が反映 | **合格** |
+| excludeStories | ヘルパー export `sharedArgs` は展開されない | **合格** |
+| decorator | 16 ノードに wrapper が適用（`[data-storybook-decorator]`） | **合格** |
+| 寸法上書き | meta height 96 / story 上書き 104 / 別ストーリー 64 を bodyHeight に反映 | **合格** |
+| コンソール | error 0（favicon 404 解消のため SVG favicon を追加） | **合格** |
+
+回帰（2026-12-07・既定カタログは CSF 32 件追加で 264 → 296 インスタンス）:
+
+| 検証 | 実測 | 判定 |
+|---|---|---|
+| VRT 100（forceLive, 3 run） | 5,496 / 4,468 / 4,651 ms → 中央値 4,651 ms（changed 100/100） | **合格**（<10 s） |
+| DOM 300（起動スモーク） | 300/300 マウント・1,378 ms・error 0 | **合格** |
+
+証拠: `../GPUStory-verify/phase4/`（csf-verify.json / csf-matrix.png / dom300-smoke.json / ../vrt-parallel.json）
 
 ## 既知の制約
 

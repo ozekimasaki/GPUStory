@@ -1,5 +1,6 @@
 import { storyStore } from './store';
 import type { StoryMeta } from './types';
+import { csfSource } from './csf';
 
 export interface StorySource {
   id: string;
@@ -33,8 +34,25 @@ export const globSource = {
   },
 } satisfies StorySource;
 
+function collectSync(source: StorySource): StoryMeta[] {
+  const out = source.collect();
+  if (Array.isArray(out)) return out;
+  console.warn(`[storycanvas] source "${source.id}" returned a Promise; the sync loader cannot await it`);
+  return [];
+}
+
 export function loadStories(): void {
-  storyStore.set(globSource.collect());
+  const seen = new Set<string>();
+  const stories: StoryMeta[] = [];
+  for (const story of [...collectSync(globSource), ...collectSync(csfSource)]) {
+    if (seen.has(story.id)) {
+      console.warn(`[storycanvas] duplicate story id skipped: ${story.id}`);
+      continue;
+    }
+    seen.add(story.id);
+    stories.push(story);
+  }
+  storyStore.set(stories.sort((a, b) => a.id.localeCompare(b.id)));
 }
 
 loadStories();

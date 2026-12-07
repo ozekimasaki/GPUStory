@@ -21,7 +21,8 @@
     "verify:lod": "node scripts/spike-lod2.mjs",
     "verify:drill": "node scripts/verify-drill.mjs",
     "verify:mcp": "node scripts/verify-agent-mcp.mjs",
-    "verify:kpi": "node scripts/verify-kpi3.mjs"
+    "verify:kpi": "node scripts/verify-kpi3.mjs",
+    "verify:csf": "node scripts/verify-csf.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
