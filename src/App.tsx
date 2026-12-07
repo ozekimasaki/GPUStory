@@ -99,7 +99,7 @@ const NodeView = memo(function NodeView({
         style={{ width: '100%', height: '100%' }}
       >
         <StoryFrame theme={theme} width={inst.width} height={inst.bodyHeight} label={inst.label} backdrop={inst.backdrop}>
-          {inst.render({ theme, width: inst.width, instanceId: inst.key, mutation })}
+          {inst.render({ theme, width: inst.width, locale: inst.locale, instanceId: inst.key, mutation })}
         </StoryFrame>
       </div>
     </CanvasNode>

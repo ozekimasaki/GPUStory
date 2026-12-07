@@ -32,10 +32,16 @@ export function layoutMatrix(expanded: ExpandedStory[]): MatrixLayout {
     else byStory.set(e.storyId, [e]);
   }
 
-  const rowMap = new Map<string, { theme: Theme; width: number }>();
-  for (const e of expanded) rowMap.set(`${e.theme}/${e.width}`, { theme: e.theme, width: e.width });
+  const rowMap = new Map<string, { locale: string; theme: Theme; width: number }>();
+  for (const e of expanded) rowMap.set(`${e.locale}/${e.theme}/${e.width}`, { locale: e.locale, theme: e.theme, width: e.width });
   const rows = [...rowMap.values()].sort((a, b) =>
-    a.theme === b.theme ? a.width - b.width : a.theme === 'light' ? -1 : 1,
+    a.theme === b.theme
+      ? a.width === b.width
+        ? a.locale.localeCompare(b.locale)
+        : a.width - b.width
+      : a.theme === 'light'
+        ? -1
+        : 1,
   );
 
   const instances: StoryInstance[] = [];
@@ -48,13 +54,17 @@ export function layoutMatrix(expanded: ExpandedStory[]): MatrixLayout {
 
   for (const [storyId, items] of byStory) {
     const variantIds = [...new Set(items.map((i) => i.variantId))];
-    const sectionRows = rows.filter((r) => items.some((i) => i.theme === r.theme && i.width === r.width));
+    const sectionRows = rows.filter((r) =>
+      items.some((i) => i.theme === r.theme && i.width === r.width && i.locale === r.locale),
+    );
     const colWidths = variantIds.map((vid) =>
       Math.max(...items.filter((i) => i.variantId === vid).map((i) => i.width + CELL_PAD_X)),
     );
     const rowHeights = sectionRows.map((r) =>
       Math.max(
-        ...items.filter((i) => i.theme === r.theme && i.width === r.width).map((i) => i.bodyHeight + CELL_PAD_Y),
+        ...items
+          .filter((i) => i.theme === r.theme && i.width === r.width && i.locale === r.locale)
+          .map((i) => i.bodyHeight + CELL_PAD_Y),
       ),
     );
     const sectionW = sum(colWidths) + COL_GAP * Math.max(0, variantIds.length - 1);
@@ -76,7 +86,9 @@ export function layoutMatrix(expanded: ExpandedStory[]): MatrixLayout {
     sectionRows.forEach((r, ri) => {
       let colX = sx;
       variantIds.forEach((vid, vi) => {
-        const item = items.find((i) => i.variantId === vid && i.theme === r.theme && i.width === r.width);
+        const item = items.find(
+          (i) => i.variantId === vid && i.theme === r.theme && i.width === r.width && i.locale === r.locale,
+        );
         if (item) {
           instances.push({
             ...item,

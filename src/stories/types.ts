@@ -17,6 +17,7 @@ export interface VariantSpec<P> {
 export interface StoryContext {
   theme: Theme;
   width: number;
+  locale: string;
   instanceId: string;
   mutation?: number;
 }
@@ -31,6 +32,7 @@ export interface StoryMeta<P = any> {
   heightAt?: Record<number, number>;
   widths?: readonly number[];
   themes?: readonly Theme[];
+  locales?: readonly string[];
   backdrop?: Backdrop;
   render?: (props: P, ctx: StoryContext) => ReactNode;
 }
@@ -41,6 +43,7 @@ export interface StoryInstance {
   variantId: string;
   theme: Theme;
   width: number;
+  locale: string;
   rect: Rect;
   label: string;
   tags: string[];

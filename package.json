@@ -22,7 +22,8 @@
     "verify:drill": "node scripts/verify-drill.mjs",
     "verify:mcp": "node scripts/verify-agent-mcp.mjs",
     "verify:kpi": "node scripts/verify-kpi3.mjs",
-    "verify:csf": "node scripts/verify-csf.mjs"
+    "verify:csf": "node scripts/verify-csf.mjs",
+    "verify:locale": "node scripts/verify-locale.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",

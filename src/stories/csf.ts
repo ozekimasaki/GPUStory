@@ -11,6 +11,7 @@ export interface CsfStoryParameters {
   heightAt?: Record<number, number>;
   widths?: number[];
   themes?: Theme[];
+  locales?: string[];
   backdrop?: Backdrop;
   animated?: boolean;
 }
@@ -94,7 +95,7 @@ export function csfToMeta(exported: Record<string, unknown>, path: string): Stor
     const render = (props: Record<string, unknown>, ctx: StoryContext): ReactNode => {
       const csfCtx = {
         args: props,
-        globals: { theme: ctx.theme, width: ctx.width },
+        globals: { theme: ctx.theme, width: ctx.width, locale: ctx.locale },
         parameters: storyParameters,
       };
       const Story = (): ReactNode => {
@@ -134,6 +135,7 @@ export function csfToMeta(exported: Record<string, unknown>, path: string): Stor
     heightAt: metaParams.heightAt,
     widths: metaParams.widths,
     themes: metaParams.themes,
+    locales: metaParams.locales,
     backdrop: metaParams.backdrop,
   };
 }

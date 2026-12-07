@@ -1,8 +1,8 @@
 # StoryCanvas
 
-全コンポーネント・全状態を1枚の無限キャンバスに並べ、そのまま操作し、ローカルでビジュアル差分検証できる UI カタログ。[gpucanvas](https://github.com/berkantay/gpucanvas)（WebGPU + Chrome の HTML-in-Canvas）上に、テーマ × 状態 × 画面幅のマトリクスを自動展開する。
+全コンポーネント・全状態を1枚の無限キャンバスに並べ、そのまま操作し、ローカルでビジュアル差分検証できる UI カタログ。[gpucanvas](https://github.com/berkantay/gpucanvas)（WebGPU + Chrome の HTML-in-Canvas）上に、テーマ × 状態 × 画面幅 × ロケールのマトリクスを自動展開する。
 
-Phase 4（CSF アダプタ）まで実装済み。企画書「次世代Storybook（StoryCanvas）」に基づく。
+Phase 5（ロケール軸）まで実装済み。企画書「次世代Storybook（StoryCanvas）」に基づく。
 
 ## 起動
 
@@ -37,7 +37,7 @@ GPU パスは Chrome 157 以降（デスクトップ）で既定動作。非対�
 
 - `src/canvas/` — gpucanvas への import をここに封じ込めるアダプタ層（v0.7 の API 変動対策）。カメラ補間・snapshotFallback（SnapDOM）
 - `src/stories/` — 独自軽量ストーリー形式（`defineStory`）・CSF アダプタ（`csf.ts`、`*.stories.tsx`）・glob ローダー（HMR 自己 accept）・合成ストレス生成
-- `src/matrix/` — 直積展開・宣言寸法による決定論的グリッド・フィルタ
+- `src/matrix/` — 直積展開（variant × theme × width × locale）・宣言寸法による決定論的グリッド・フィルタ
 - `src/shell/` — Toolbar / StatusBar / EmptyState / 計測パネル / StoryFrame（`data-theme` + `.dark` + `isolation:isolate` + マーク済み backdrop）
 - `src/agent/bridge.ts` — `createAgentView` の view 公開（debounce 800ms）・MCP リクエストのポーリング（500ms）・`createMarks` の復元
 - `vite/` — `storycanvasPlugin()`（baseline + agent の合成）、`/__storycanvas/agent/*` ミドルウェア、`.vrt` / `.agent` / `.marks` の永続化
@@ -50,12 +50,26 @@ GPU パスは Chrome 157 以降（デスクトップ）で既定動作。非対�
 
 ## 検証
 
+主経路は **ego lite**（`/Applications/ego lite.app` と CLI `ego-browser`）。macOS では ego lite アプリを導入し、`ego-browser` を PATH に通す（初回に `ego-browser skill` で利用ガイドを確認）。`npm run dev`（5174）を起動した状態で `ego-browser nodejs` にスクリプトを渡す。
+
 ```sh
-node scripts/verify-kpi.mjs   # 実 Chrome 157+ が必要。結果は ../GPUStory-verify/ に保存
-node scripts/verify-csf.mjs   # CSF アダプタ検証（dev サーバー + 実 Chrome）。結果は ../GPUStory-verify/phase4/
+ego-browser nodejs <<'EOF'
+const task = await taskSpace("GPUStory verification");
+const page = (await task.pages())[0];
+await page.goto("http://localhost:5174/?mode=gpu&vrt=100&force=1");
+await page.waitForFunction(() => typeof window.__scMountMs === "number", undefined, { timeout: 180000 });
+await page.waitForFunction(() => !!window.storycanvasVrt, undefined, { timeout: 180000 });
+console.log(await page.evaluate(() => window.storycanvasVrt));
+await task.finish({ keep: [] });
+EOF
 ```
 
-UI のゴールデンパス（検索・タグ・0件・タイピング・モード切替・DOM cap）は ego-browser で駆動し、スクリーンショットを `../GPUStory-verify/` に保存済み。
+- ロケール軸: `?mode=gpu&tags=locale&force=1` → `window.__scLayout` と `.sc-frame-content` を `page.evaluate()` で検査
+- VRT 100: `?mode=gpu&vrt=100&force=1` → `window.storycanvasVrt`
+- DOM 300: `?mode=dom&n=300&bench=1` → `window.storycanvasBench`
+- コンソール error・例外・HTTP 4xx は CDP（`Runtime.consoleAPICalled` / `Runtime.exceptionThrown` / `Network.responseReceived`）で収集し 0 件を確認
+
+補助スクリプト（puppeteer-core + 実 Chrome）は `node scripts/verify-kpi.mjs` / `node scripts/verify-csf.mjs` / `node scripts/verify-locale.mjs` に残しているが、合否の主証拠は ego lite の実行結果とし、成果物は `../GPUStory-verify/` に保存する。
 
 ## 実測値（2026-12-04）
 
@@ -78,7 +92,7 @@ UI のゴールデンパス（検索・タグ・0件・タイピング・モー�
 注記:
 - stress 3,000 は memo 化前の実行で 3 run 目にレンダラークラッシュ 1 回、memo 化後の実行で bench 終了時 `stats.nodes=0`・heap 急減（139→72 MB）を 1 回観測。3,000 規模は数値上合格だが安定性に課題が残る
 - mount は当初 O(n²)（flushSync 毎に全ツリー再レンダー）だったため `NodeView` を memo 化して修正（1,000: 10.0 s→0.65 s、3,000: 146 s→5.8 s）
-- ego-browser 環境は rAF が uncapped（fps 289 等）ため fps 比較には使用せず、UI ゴールデンパスのスクリーンショット取得のみに使用
+- 旧 ego-browser 環境では rAF が uncapped（fps 289 等）になる事象を観測したため当時はスクリーンショット取得のみに使用。2026-12-07 の ego lite では DOM 300 bench が中央値 68.4 fps で puppeteer 実測（64.7–65.7）と同水準だったため、同日から検証の主経路を ego lite に切替えた（→ 検証節）
 - 公開ベンチ（gpucanvas 5,000 画面 117 fps）は軽量スクリーン構成。本実測の stress は native コントロール合成パネル、mixed は glisse 実コンポーネントを含む
 
 ## Phase 2（2026-12-04）
@@ -221,7 +235,7 @@ Storybook の CSF（Component Story Format）を読み込み、ネイティブ�
 | 寸法・軸の宣言 | 対応 | `parameters.storycanvas = { height, heightAt, widths, themes, backdrop }`。既定 height 180 / widths 375,768 / themes light,dark |
 | argTypes・controls | 非対応 | 引数編集 UI は持たず、args の静的展開のみ |
 | play / loaders / beforeRender | 非対応 | インタラクションテストは対象外 |
-| globals・ロケール | 非対応 | `context.globals` は `theme` と `width` のみ供給 |
+| globals | 対応 | `context.globals` に `theme` / `width` / `locale` を供給（locale は Phase 5 で追加） |
 
 ### 例
 
@@ -263,6 +277,37 @@ export const CustomRender = {
 | DOM 300（起動スモーク） | 300/300 マウント・1,378 ms・error 0 | **合格** |
 
 証拠: `../GPUStory-verify/phase4/`（csf-verify.json / csf-matrix.png / dom300-smoke.json / ../vrt-parallel.json）
+
+## Phase 5（2026-12-07）: ロケール軸
+
+theme × width に locale を加え、`variant × theme × width × locale` の直積で展開する。既定ロケールは `['ja']`（従来と同じ件数を維持）。ストーリー側は `meta.locales`（ネイティブ）/ `parameters.storycanvas.locales`（CSF）で軸を宣言し、render は `ctx.locale` / `context.globals.locale` で切り替える。
+
+### 実装
+
+| 項目 | 内容 |
+|---|---|
+| 軸の展開 | `src/matrix/expand.ts` が `variant → locale → theme → width` の順に直積。キーは `.../theme/width/locale`、ラベル末尾に ` · locale` |
+| 行の並び | `src/matrix/layout.ts` の行キーは `locale/theme/width`、ソートは theme → width → locale |
+| ネイティブ story | `StoryMeta.locales?: readonly string[]`。render に `ctx.locale` を渡す（`src/stories/types.ts`） |
+| CSF | `parameters.storycanvas.locales`。`context.globals = { theme, width, locale }` |
+| デモ | `src/stories/demo/locale.story.tsx`（保存/キャンセル）と `src/stories/csf/locale-banner.stories.tsx`（こんにちは/Hello） |
+
+### 検証結果（2026-12-07・ego lite / ego-browser nodejs / 1600×900 / DPR1）
+
+主証拠は ego lite の実行結果。`ego-browser nodejs` に検証スクリプトを渡し、`Emulation.setDeviceMetricsOverride` を 1600×900 に設定、CDP で console / exception / HTTP 4xx を収集した。実出力: `../GPUStory-verify/phase5/egolite/verify.json`。
+
+| 検証 | 実測 | 判定 |
+|---|---|---|
+| ロケール展開（`?mode=gpu&tags=locale&force=1`） | 16 インスタンス（ネイティブ 8 + CSF 8）、ja 8 / en 8、キーは `/ja`・`/en` 終端、行 8 種 | **合格** |
+| コピー切替 | 保存 / Save / キャンセル / Cancel（ネイティブ）＋ こんにちは / Hello（CSF `globals.locale`） | **合格** |
+| 非対応ストーリーの既定 | `?q=button` 44 件がすべて ` · ja`（未宣言は ja のみ展開） | **合格** |
+| VRT 100（forceLive, 3 run） | 11,374 / 7,072 / 9,626 ms → 中央値 **9,626 ms**（changed 100/100） | **合格**（中央値 <10 s。1 run 目は 11.4 s で単発ゲート超過） |
+| DOM 300 bench（3 run） | 68.2 / 68.4 / 68.8 fps → 中央値 **68.4 fps**（p95 33.3 ms） | **合格**（≥60 fps） |
+| コンソール / 例外 / HTTP 4xx | CDP シグナル 0 件・in-page エラー 0 件（拡張機能由来も 0） | **合格** |
+
+補助（puppeteer-core / 実 Chrome 158、同一アサーション）: locale-verify.json 合格（16 件・8 行・ja/en コピー・error 0）、VRT 中央値 8,440 ms（8,440 / 9,839 / 7,827）、DOM 300 起動スモーク 300/300 マウント・1,181 ms・error 0。
+
+証拠: `../GPUStory-verify/phase5/egolite/`（verify.json / locale-matrix.png）、`../GPUStory-verify/phase5/`（locale-verify.json / vrt-parallel.json / dom300-smoke.json / locale-matrix.png）。
 
 ## 既知の制約
 
