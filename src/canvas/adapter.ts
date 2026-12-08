@@ -11,6 +11,7 @@ export {
   recordFilmstrip,
   createAgentView,
   createMarks,
+  createMarquee,
 } from 'gpucanvas';
 export type {
   GpuCanvas,

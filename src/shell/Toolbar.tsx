@@ -1,5 +1,5 @@
 import type { ReactNode, RefObject } from 'react';
-import { Film, Gauge, GitCompare, Layers, Maximize, Pencil, ScanSearch, Search } from 'lucide-react';
+import { Film, Gauge, GitCompare, Layers, Magnet, Maximize, Pencil, RotateCcw, ScanSearch, Search } from 'lucide-react';
 
 export type ModeSetting = 'auto' | 'gpu' | 'dom';
 
@@ -24,6 +24,11 @@ interface ToolbarProps {
   onToggleLod: () => void;
   editOn: boolean;
   onToggleEdit: () => void;
+  snapOn: boolean;
+  onToggleSnap: () => void;
+  resetArmed: boolean;
+  canReset: boolean;
+  onReset: () => void;
 }
 
 const border = { borderColor: 'light-dark(#e4e4e7,#27272a)' };
@@ -49,6 +54,11 @@ export function Toolbar({
   onToggleLod,
   editOn,
   onToggleEdit,
+  snapOn,
+  onToggleSnap,
+  resetArmed,
+  canReset,
+  onReset,
 }: ToolbarProps) {
   const modeButton = (value: ModeSetting, label: string) => (
     <button
@@ -126,6 +136,8 @@ export function Toolbar({
       {actionButton('Fit', <Maximize size={13} aria-hidden />, onFit)}
       {actionButton('Inspect', <ScanSearch size={13} aria-hidden />, onToggleInspector, false, inspectorOpen)}
       {actionButton('Edit', <Pencil size={13} aria-hidden />, onToggleEdit, false, editOn)}
+      {editOn && actionButton(snapOn ? 'Snap' : 'Snap off', <Magnet size={13} aria-hidden />, onToggleSnap, false, snapOn)}
+      {editOn && actionButton(resetArmed ? 'Reset?' : 'Reset', <RotateCcw size={13} aria-hidden />, onReset, !canReset && !resetArmed)}
       {actionButton('Film', <Film size={13} aria-hidden />, onToggleFilm, false, filmOpen)}
       {actionButton('LOD', <Layers size={13} aria-hidden />, onToggleLod, false, lodOn)}
       {actionButton('Bench', <Gauge size={13} aria-hidden />, onBench, busy)}

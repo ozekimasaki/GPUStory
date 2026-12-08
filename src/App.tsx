@@ -6,7 +6,7 @@ import type { PlaceholderEntry } from './canvas/lod';
 import { fitBounds } from './canvas/camera';
 import { diffImages, supportsGpuCanvas } from './canvas/adapter';
 import type { Camera, GpuCanvas as CanvasInstance, GpuCanvasStats, Layer, Rect } from './canvas/adapter';
-import { applyEdits, mergeEdits, type ElementEdit } from './canvas/edits';
+import { applyEdits, clearEditStore, loadEditStore, mergeEdits, saveEditStore, type ElementEdit } from './canvas/edits';
 import { StoryFrame } from './shell/StoryFrame';
 import { Toolbar, type ModeSetting } from './shell/Toolbar';
 import { StatusBar } from './shell/StatusBar';
@@ -57,6 +57,7 @@ function SyntheticPlaceholder({ title, theme }: { title: string; theme: Theme })
 
 const NodeView = memo(function NodeView({
   inst,
+  rect,
   mutation,
   live,
   placeholder,
@@ -64,6 +65,7 @@ const NodeView = memo(function NodeView({
   registerNode,
 }: {
   inst: StoryInstance;
+  rect: Rect;
   mutation: number;
   live: boolean;
   placeholder: PlaceholderEntry | null;
@@ -74,18 +76,19 @@ const NodeView = memo(function NodeView({
   const refCb = useCallback((el: HTMLElement | null) => registerNode(inst.key, el), [inst.key, registerNode]);
   if (!live && placeholder) {
     return (
-      <CanvasNode x={inst.rect.x} y={inst.rect.y} width={inst.rect.width} height={inst.rect.height}>
+      <CanvasNode x={rect.x} y={rect.y} width={rect.width} height={rect.height}>
         {placeholder.url ? (
           <img
             className="sc-placeholder"
             src={placeholder.url}
             alt=""
             draggable={false}
+            data-sc-key={inst.key}
             ref={refCb}
             style={{ width: '100%', height: '100%', objectFit: 'fill', borderRadius: 12 }}
           />
         ) : (
-          <div ref={refCb} style={{ width: '100%', height: '100%' }}>
+          <div ref={refCb} data-sc-key={inst.key} style={{ width: '100%', height: '100%' }}>
             <SyntheticPlaceholder title={inst.label} theme={theme} />
           </div>
         )}
@@ -93,14 +96,20 @@ const NodeView = memo(function NodeView({
     );
   }
   return (
-    <CanvasNode x={inst.rect.x} y={inst.rect.y} width={inst.rect.width} height={inst.rect.height}>
+    <CanvasNode x={rect.x} y={rect.y} width={rect.width} height={rect.height}>
       <div
         ref={refCb}
         data-sc-key={inst.key}
         data-glisse-refraction={refractionOff ? 'off' : undefined}
         style={{ width: '100%', height: '100%' }}
       >
-        <StoryFrame theme={theme} width={inst.width} height={inst.bodyHeight} label={inst.label} backdrop={inst.backdrop}>
+        <StoryFrame
+          theme={theme}
+          width={Math.max(0, rect.width - 32)}
+          height={Math.max(0, rect.height - 40)}
+          label={inst.label}
+          backdrop={inst.backdrop}
+        >
           {inst.render({ theme, width: inst.width, locale: inst.locale, instanceId: inst.key, mutation })}
         </StoryFrame>
       </div>
@@ -210,9 +219,27 @@ export function App() {
   const [drillPath, setDrillPath] = useState<Element[]>([]);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [editOn, setEditOn] = useState(() => params.get('edit') === '1');
-  const [edits, setEdits] = useState<Record<string, ElementEdit[]>>({});
+  const [snapOn, setSnapOn] = useState(() => params.get('snap') !== '0');
+  const initialStore = useMemo(loadEditStore, []);
+  const [edits, setEdits] = useState<Record<string, ElementEdit[]>>(initialStore.content);
+  const [nodeRects, setNodeRects] = useState<Record<string, Rect>>(initialStore.nodes);
+  const [resetEpoch, setResetEpoch] = useState(0);
+  const [resetArmed, setResetArmed] = useState(false);
+  const resetTimerRef = useRef<number | null>(null);
   const onEditCommit = useCallback((items: { key: string; edit: ElementEdit }[]) => {
     setEdits((prev) => mergeEdits(prev, items));
+  }, []);
+  const onNodeRects = useCallback((items: { key: string; rect: Rect }[]) => {
+    if (!items.length) return;
+    setNodeRects((prev) => {
+      let next = prev;
+      for (const { key, rect } of items) {
+        const old = next[key];
+        if (old && Math.abs(old.x - rect.x) < 0.01 && Math.abs(old.y - rect.y) < 0.01 && Math.abs(old.width - rect.width) < 0.01 && Math.abs(old.height - rect.height) < 0.01) continue;
+        next = { ...next, [key]: rect };
+      }
+      return next;
+    });
   }, []);
   const onDrill = useCallback((el: Element) => {
     setDrillPath((prev) => (prev[prev.length - 1] === el ? prev : [...prev, el]));
@@ -224,21 +251,23 @@ export function App() {
   const [filmOpen, setFilmOpen] = useState(false);
   const [vrtOpen, setVrtOpen] = useState(false);
 
-  const keyOfNode = useCallback(
-    (el: Element): string | null => {
-      const c = canvasRef.current;
-      if (!c) return null;
-      const node = c.getNodeOf(el) ?? (el as HTMLElement);
-      const r = c.getNodeRect(node);
-      if (!r) return null;
-      return layout.instances.find((i) => Math.abs(i.rect.x - r.x) < 1 && Math.abs(i.rect.y - r.y) < 1)?.key ?? null;
-    },
-    [layout],
-  );
+  const keyOfNode = useCallback((el: Element): string | null => {
+    const c = canvasRef.current;
+    if (!c) return null;
+    const node = c.getNodeOf(el) ?? (el instanceof HTMLElement ? el : null);
+    return node?.querySelector?.('[data-sc-key]')?.getAttribute('data-sc-key') ?? null;
+  }, []);
   const selectionKey = useMemo(() => {
     const top = selection[0]?.[0];
     return top ? keyOfNode(top) : null;
   }, [selection, keyOfNode]);
+
+  const editScope = useMemo((): 'cell' | 'content' => {
+    const top = selection[0]?.[0];
+    const c = canvasRef.current;
+    if (!top || !c) return 'cell';
+    return c.getNodeOf(top) === top ? 'cell' : 'content';
+  }, [selection, canvasEpoch]);
 
   const bridgeRef = useRef<AgentBridge | null>(null);
   const [agentStatus, setAgentStatus] = useState({ ageMs: 0, marks: 0 });
@@ -290,8 +319,9 @@ export function App() {
     if (selectionKey) ks.push(selectionKey);
     if (film.key) ks.push(film.key);
     ks.push(...Object.keys(edits));
+    ks.push(...Object.keys(nodeRects));
     return ks;
-  }, [busy, forceAllParam, layout, selectionKey, film.key, edits]);
+  }, [busy, forceAllParam, layout, selectionKey, film.key, edits, nodeRects]);
   useEffect(() => {
     lod.setForceLive(forceKeys);
   }, [lod, forceKeys]);
@@ -336,6 +366,18 @@ export function App() {
       if (content) applyEdits(content, list);
     }
   }, [edits, mountCount, mutation, canvasEpoch]);
+
+  useEffect(() => {
+    const w = window as unknown as Record<string, unknown>;
+    w.__scNodeRects = nodeRects;
+    w.__scEditState = { on: editOn, snap: snapOn };
+  }, [nodeRects, editOn, snapOn]);
+
+  // セル rect と内容編集をストーリー単位（インスタンスキー）で永続化する。
+  useEffect(() => {
+    if (!Object.keys(edits).length && !Object.keys(nodeRects).length) clearEditStore();
+    else saveEditStore({ content: edits, nodes: nodeRects });
+  }, [edits, nodeRects]);
 
   useEffect(() => {
     const w = window as unknown as Record<string, unknown>;
@@ -527,14 +569,34 @@ export function App() {
     set('animated', includeAnimated ? '1' : '');
     set('lod', lodOn ? '' : '0');
     set('edit', editOn ? '1' : '');
+    set('snap', snapOn ? '' : '0');
     history.replaceState(null, '', url);
-  }, [query, activeTags, modeSetting, n, cap, includeAnimated, lodOn, editOn]);
+  }, [query, activeTags, modeSetting, n, cap, includeAnimated, lodOn, editOn, snapOn]);
+
+  const onResetEdits = useCallback(() => {
+    if (!resetArmed) {
+      setResetArmed(true);
+      if (resetTimerRef.current) window.clearTimeout(resetTimerRef.current);
+      resetTimerRef.current = window.setTimeout(() => setResetArmed(false), 3000);
+      return;
+    }
+    if (resetTimerRef.current) window.clearTimeout(resetTimerRef.current);
+    setResetArmed(false);
+    setEdits({});
+    setNodeRects({});
+    clearEditStore();
+    setResetEpoch((e) => e + 1);
+    editorApiRef.current?.clear();
+    setSelection([]);
+  }, [resetArmed]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
       const inInput = t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || !!t?.isContentEditable;
       if (e.key === 'Escape') {
+        // 編集モードではエディタがスコープ解除 → 選択解除の順に扱う。
+        if (editOn) return;
         if (drillPath.length > 0) {
           setDrillPath((prev) => prev.slice(0, -1));
           return;
@@ -557,11 +619,13 @@ export function App() {
         fit();
       } else if (e.key === 'e') {
         setEditOn((v) => !v);
+      } else if (e.key === 's' && editOn) {
+        setSnapOn((v) => !v);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [fit, selection, drillPath]);
+  }, [fit, selection, drillPath, editOn]);
 
   const autoRef = useRef(false);
   useEffect(() => {
@@ -616,10 +680,15 @@ export function App() {
         onToggleLod={() => setLodOn((v) => !v)}
         editOn={editOn}
         onToggleEdit={() => setEditOn((v) => !v)}
+        snapOn={snapOn}
+        onToggleSnap={() => setSnapOn((v) => !v)}
+        resetArmed={resetArmed}
+        canReset={Object.keys(edits).length > 0 || Object.keys(nodeRects).length > 0}
+        onReset={onResetEdits}
       />
       <div className="fixed inset-x-0 bottom-8 top-12">
         <CanvasStage
-          key={effectiveMode}
+          key={`${effectiveMode}:${resetEpoch}`}
           mode={effectiveMode}
           initialCamera={cameraRef.current}
           background={systemDark ? '#09090b' : '#f4f4f5'}
@@ -629,7 +698,10 @@ export function App() {
             onSelection={setSelection}
             onDrill={onDrill}
             edit={editOn}
+            snap={snapOn}
+            bounds={layout.bounds}
             onEdits={onEditCommit}
+            onNodeRects={onNodeRects}
             onApi={(api) => {
               editorApiRef.current = api;
             }}
@@ -643,6 +715,7 @@ export function App() {
             <NodeView
               key={inst.key}
               inst={inst}
+              rect={nodeRects[inst.key] ?? inst.rect}
               mutation={mutation}
               live={lodSnap.liveKeys.has(inst.key)}
               placeholder={lodSnap.placeholders.get(inst.key) ?? null}
@@ -666,6 +739,8 @@ export function App() {
         agentAgeMs={agentStatus.ageMs}
         agentMarks={agentStatus.marks}
         editOn={editOn}
+        editScope={editScope}
+        snapOn={snapOn}
       />
       {benchResult && <BenchPanel result={benchResult} onClose={() => setBenchResult(null)} />}
       {inspectorOpen && canvasRef.current && (

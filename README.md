@@ -30,13 +30,14 @@ GPU パスは Chrome 157 以降（デスクトップ）で既定動作。非対�
 | `lodp=1` | LOD を snapshot プレースホルダ方式に切替（既定は合成プレースホルダ） |
 | `lodr=0.5` | snapshot キャプチャの scale（spike 用） |
 | `lodc=1` | snapshot キャプチャを直列化（spike 用） |
-| `edit=1` | 編集モードを ON（セル内容の drag / resize。既定 off） |
+| `edit=1` | 編集モードを ON（セル枠・セル内容の drag / resize。既定 off） |
+| `snap=0` | 編集モードのスナップを OFF（既定 ON。編集モード時のみ有効） |
 
-キーボード: `/` 検索フォーカス、`f` 全体フィット、`e` 編集モード切替、`Esc` 選択解除 → フィルタクリア。
+キーボード: `/` 検索フォーカス、`f` 全体フィット、`e` 編集モード切替、`s` 編集モードのスナップ ON/OFF、`Esc` 選択解除 → フィルタクリア（編集モード中はエディタの Esc 階層: 内容 → セル → 解除）。
 
 ## 構成
 
-- `src/canvas/` — gpucanvas への import をここに封じ込めるアダプタ層（v0.7 の API 変動対策）。カメラ補間・snapshotFallback（SnapDOM）・EditorBridge（inspect / edit の切替）・edits（編集状態の path 差分と再適用）
+- `src/canvas/` — gpucanvas への import をここに封じ込めるアダプタ層（v0.7 の API 変動対策）。カメラ補間・snapshotFallback（SnapDOM）・EditorBridge（inspect / edit の切替、marquee）・edits（path 差分・クランプ・localStorage 永続化）
 - `src/stories/` — 独自軽量ストーリー形式（`defineStory`）・CSF アダプタ（`csf.ts`、`*.stories.tsx`）・glob ローダー（HMR 自己 accept）・合成ストレス生成・ノード内ポータル（`StoryPortal.tsx`）
 - `src/components/toplayer.tsx` — セル内トップレイヤー部品（`CellDialog` / `CellSheet` / `CellPopover`、バックドロップ含む）
 - `src/matrix/` — 直積展開（variant × theme × width × locale）・宣言寸法による決定論的グリッド・フィルタ
@@ -70,7 +71,13 @@ EOF
 - トップレイヤー: `?mode=gpu&tags=toplayer&force=1` → `[data-toplayer]` / `[data-toplayer-panel]` の `getElementRect`（寸法・重なり）と `canvas.snapshot` の画素サンプル／差分（描画証明）を検査
 - VRT 100: `?mode=gpu&vrt=100&force=1` → `window.storycanvasVrt`
 - DOM 300: `?mode=dom&n=300&bench=1` → `window.storycanvasBench`
-- 編集モード: `?q=demo/locale&mode=gpu&edit=1&force=1` → セル中心を CDP `Input.dispatchMouseEvent` の `clickCount: 2` でダブルクリック → `page.mouse` でドラッグ / se ハンドルで resize → `window.__scEdits` と `getElementRect` の変化を検査。`page.mouse.click` の 2 回呼び出しは dblclick にならない（実測）
+- 編集モード: `?q=demo/locale&mode=gpu&edit=1&force=1`（DOM は `&mode=dom`）
+  - セル枠の選択・移動: セル中心を `page.mouse.click` → ドラッグ。セルの world rect（`__scNodeRects` / `getNodeRect`）の変化を検査
+  - 内容へのドリル: 選択済みセルを再クリック（450ms 以内の同要素 2 回、または Enter）。旧手順の CDP `clickCount: 2` は不要
+  - 内容の移動・リサイズ: `.sc-frame-content` 内の要素をドラッグ、se ハンドルで resize。`window.__scEdits` と inline `style.translate` を検査
+  - 複数選択: 空白から `page.mouse` でマーキードラッグ → `__scNodeRects` に複数キーが出ることを検査
+  - 保持・リセット: `localStorage['storycanvas.edits.v1']` → `page.reload()` 後に再適用 → Toolbar「Reset」（2 段階確認）
+  - 参考: 旧手順の `page.mouse.click` 2 回呼び出しはブラウザ dblclick にならない（Phase 7 実測）。Phase 8 の再クリックはアプリが合成 dblclick を dispatch するため成立する
 - コンソール error・例外・HTTP 4xx は CDP（`Runtime.consoleAPICalled` / `Runtime.exceptionThrown` / `Network.responseReceived`）で収集し 0 件を確認
 
 補助スクリプト（puppeteer-core + 実 Chrome）は `node scripts/verify-kpi.mjs` / `node scripts/verify-csf.mjs` / `node scripts/verify-locale.mjs` に残しているが、合否の主証拠は ego lite の実行結果とし、成果物は `../GPUStory-verify/` に保存する。
@@ -395,7 +402,68 @@ inspection only だった操作を、セル内容の実 DOM を gpucanvas エデ
 - 保持: セッション内の UI 状態のみ。リロードで消え、story args・ファイルへは書き戻さない
 - はみ出し: 移動・リサイズ後のセル内クリップ・自動整列はなし
 
+これらは Phase 8 で解消した（次節）。
+
 証拠: `../GPUStory-verify/phase7/`（verify-edit.json / regression.json / gpu-verify.png / dom-verify.png）
+
+## Phase 8（2026-12-08）: 編集モードの仕上げ（スナップ切替・複数選択・セル移動・永続化・クランプ）
+
+Phase 7 の残項目を解消した。操作モデルは「セル枠」と「セル内容」の 2 スコープに分かれる。シングルクリック = セル枠を選択、再クリック / Enter = 内容へドリル、`Esc` = 内容 → セル → 解除の階層。編集結果はインスタンスキー単位で `localStorage` に保存し、リロード後に再適用する。
+
+### 実装
+
+| 項目 | 内容 |
+|---|---|
+| スナップ ON/OFF | `?snap=0`・キー `s`・Toolbar「Snap / Snap off」（Magnet アイコン）の 3 経路。既定 ON。切替は `useEditor` の再バインドを伴うため選択はクリアされる |
+| 最小サイズ | `MIN_EDIT_SIZE = 8`（`src/canvas/edits.ts`）。内容・セル枠の両方に同じ値を適用 |
+| 複数選択 | 編集モードの空白左ドラッグでマーキー（`createMarquee`）。gpucanvas 本体の空ドラッグ = カメラパンと衝突するため、ウィンドウのキャプチャ段階で伝播を止め、パンとエディタのクリック処理を抑止。空白クリックは選択解除。Shift クリックの追加選択はエディタ既定のまま |
+| セル枠の移動・リサイズ | セルノード選択時の move / 8 ハンドル resize を `onNodeRects` で受け、`__scNodeRects` → `nodeRects` state → `StoryFrame` の `rect` prop で適用。内容編集とは選択スコープで分離 |
+| クランプ | `clampTransform()` — セル枠はキャンバス bounds 内、内容は所属 `.sc-frame-body` 内。単体 move は矩形の可動域、複数 move は共通デルタの交差区間、複数 resize はレイヤー毎にクランプ |
+| 保持 | `storycanvas.edits.v1` に `{ content, nodes }` を保存（検証付きロード）。インスタンスキー（story id + variant）をキーとし、リロード後に再適用。`?force=1` 等の再マウントも同様 |
+| リセット | Toolbar「Reset」（3 秒間の 2 段階確認）。state・storage を消して `resetEpoch` でキャンバスを再マウントし、story 既定配置へ戻す。story args への書き戻しは今回のスコープ外 |
+| ドリル | 選択済みセルの再クリック（450ms・4px スロップ・同要素）で合成 `dblclick` を dispatch、Enter でも内容へ。編集モードの Esc はエディタの階層に委譲 |
+
+### 検証結果（2026-12-08・ego lite / ego-browser nodejs / 1480×720〜1492×732 / DPR2 / 120Hz）
+
+実出力: `../GPUStory-verify/phase8/`（`gpu-*.png` / `dom-*.png` / `regression.json`）。数値は `page.evaluate` で `__scCanvas` / `__scNodeRects` / `__scEdits` から取得した実測。
+
+| 検証 | 実測（GPU） | 判定 |
+|---|---|---|
+| シングルクリック | セル選択（label `cell`、ピル = セル矩形）。1 クリックでは内容へ潜らない | **合格** |
+| 再クリック / Enter ドリル | 再クリックで `Edit[内容]`、Enter でも同様 | **合格** |
+| 内容の移動クランプ | セル body 内に収まる（translate `16px 15.75px` は body 内、外縁ドラッグで body 境界に停止） | **合格** |
+| 内容的 resize | 343→609.50 px 幅（`width: 609.504px`）、高さ 250.09 | **合格** |
+| 最小サイズ | スナップ OFF で 8×8 | **合格** |
+| セル枠の移動クランプ | world (393, 1176, 407, 136) でキャンバス内に停止 | **合格** |
+| セル枠の resize クランプ | 最大で (0, 0, 800, 1312) = bounds 一致 | **合格** |
+| スナップ A/B | 隣接セル境界から 4 screen px: ON → y 216、OFF → y 204.591（target 204.5913） | **合格** |
+| マーキー複数選択 | 2 セル選択 → まとめて移動 +171.13 / +85.57、3 セル目は無変化 | **合格** |
+| 複数 resize | 2 セルとも 552.46 × 168.76 | **合格** |
+| 保持（リロード） | セル (171.13, 141.57, 407, 136) + translate `16px 15.75px` が reload 後に完全一致 | **合格** |
+| リセット | セル (0, 56)、translate 空、storage null | **合格** |
+
+| 検証 | 実測（DOM） | 判定 |
+|---|---|---|
+| 内容 resize | 407→609.50 × 250.09、隣接セル (0, 216, 407, 136) は不変 | **合格** |
+| 最小サイズ / クランプ | 8×8（snap off）／resize 最大 (0, 0, 800, 1312) | **合格** |
+| スナップ UI | ボタン `Snap off` ↔ `Snap`、`__scEditState.snap` が追従 | **合格** |
+| マーキー + まとめ移動 | 2 セル +171.13 / +85.57、3 セル目不変 | **合格** |
+| 保持・リセット | reload 前後で nodeRect / translate / storage 完全一致、Reset で全消去 | **合格** |
+| コンソール / 例外 / HTTP 4xx | 上記シナリオの CDP 走査で 0 件 | **合格** |
+
+| 回帰 | 実測 | 判定 |
+|---|---|---|
+| VRT 100（GPU, 3 run） | 7,147 / 6,753 / 7,798 ms → 中央値 **7,147 ms**（changed 100/100） | **合格**（Phase 7 の 6,878 ms と同等、<10 s） |
+| DOM 300（編集 OFF, 5 run） | 60.6 / 59.8 / 59.9 / 58.1 / 57.3 fps → 中央値 **59.8 fps** | **合格**（p50 8.6 ms） |
+| DOM 300 の A/B（Phase 7 コミット a97877d、交互 5 run） | 56.6 / 60.6 / 59.6 / 58.4 / 58.9 fps → 中央値 **58.9 fps** | **同等**（Phase 8 が上回る） |
+| 例外 / console error / HTTP 4xx | 回帰バッチ全体で 0 件 | **合格** |
+
+注記:
+- 長時間稼働していた ego lite ウィンドウでは両ビルドとも DOM 300 が 23–27 fps に落ちた（renderer ~165% CPU・load average ~5.9 の状態）。同一 URL を新規ウィンドウで交互計測すると Phase 7 58.9 / Phase 8 59.8 fps に戻り、差はビルドではなくホスト状態。以後の回帰は新規ウィンドウ + 交互 A/B で判定した
+- マーキー導入のため、編集モード中の左ドラッグ空白はパンではなく範囲選択に予約される。パンは中ボタンドラッグ / ホイール、または編集モード OFF を使う
+- 内容のグループ resize はレイヤー毎クランプのため、境界では相対サイズが歪み得る（グループ move は共通デルタなので歪まない）
+- 極端な SE ハンドル超過で矩形が反転し、左上がキャンバス原点へ寄るケースがある（クランプ後の座標は bounds 内）
+- 保持はインスタンスキー単位の localStorage。ストーリー定義や variant 構成が変わると編集は適用されない（Reset で消去可能）
 
 ## 既知の制約
 
@@ -403,6 +471,6 @@ inspection only だった操作を、セル内容の実 DOM を gpucanvas エデ
 - **filmstrip は gpucanvas `recordFilmstrip` を使わず固定間隔キャプチャ**: upstream 実装は MutationObserver の沈黙（settleMs）で frame を確定するが、glisse が属性を連続更新するため沈黙がほぼ来ず frames=1 に張り付く。`useFilmstrip` は 500ms 間隔で `canvas.snapshot(scale 0.25)` を直接取得（max 30、in-flight 1本）
 - **DOM snapshot の忠実度**: SnapDOM（foreignObject）は liquid glass の blend / 屈折を完全再現しない。DOM モードの VRT は参考値
 - **トップレイヤーはセルスコープで実装**: `showModal()`・Popover API・`document.body` への portal はブラウザのトップレイヤー／ボディ側に出てノード部分木の外になり、snapshot（ノード単位ラスタライズ）に写らない。Phase 6 では `StoryPortal` + `CellDialog` / `CellSheet` / `CellPopover`（`absolute`）でエミュレートし snapshot・VRT の対象にした。第三者コンポーネントの body portal を使う場合は `container` をセル内ホストへ差し替える。`position: fixed` は gpucanvas の仕様どおりノード基準になる
-- **編集モードはセッション内保持**: `?edit=1` / `e` / Toolbar「Edit」で ON。セル内容のみ移動・リサイズでき（ノード自体は不可）、結果は React の UI 状態で GPU↔DOM 再マウントをまたいで保持されるが、リロードや story args には反映されない。スナップはエディタ既定 ON、最小 1px、複数選択なし。Phase 7 の残項目を参照
+- **編集モードの保持とクランプ**: `?edit=1` / `e` / Toolbar「Edit」で ON。セル枠（`__scNodeRects`）とセル内容（`__scEdits`）を localStorage `storycanvas.edits.v1` にインスタンスキー単位で保存し、リロード後に再適用する。story args への書き戻しはしない（Toolbar「Reset」で全消去）。スナップは `s` / Toolbar / `?snap=0` で切替（既定 ON、切替時に選択クリア）、最小 8px、空白ドラッグでマーキー複数選択。編集モード中の空白左ドラッグはパンではなく範囲選択に予約される
 - **モード切替は再マウント**: `<GpuCanvas>` の options は生成時固定のため `key` 再マウントで切替。カメラは復元するがコンポーネント状態はリセットされる
 - gpucanvas は v0.7 で API 変動の可能性あり。アダプタ層以外から gpucanvas を import しないこと
