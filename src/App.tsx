@@ -6,7 +6,18 @@ import type { PlaceholderEntry } from './canvas/lod';
 import { fitBounds } from './canvas/camera';
 import { diffImages, supportsGpuCanvas } from './canvas/adapter';
 import type { Camera, GpuCanvas as CanvasInstance, GpuCanvasStats, Layer, Rect } from './canvas/adapter';
-import { applyEdits, clearEditStore, loadEditStore, mergeEdits, saveEditStore, type ElementEdit } from './canvas/edits';
+import {
+  applyEdits,
+  clearEditStore,
+  EDIT_STORE_VERSION,
+  loadEditStore,
+  mergeEdits,
+  pruneStore,
+  sameRect,
+  saveEditStore,
+  type ElementEdit,
+  type NodeEdit,
+} from './canvas/edits';
 import { StoryFrame } from './shell/StoryFrame';
 import { Toolbar, type ModeSetting } from './shell/Toolbar';
 import { StatusBar } from './shell/StatusBar';
@@ -222,7 +233,12 @@ export function App() {
   const [snapOn, setSnapOn] = useState(() => params.get('snap') !== '0');
   const initialStore = useMemo(loadEditStore, []);
   const [edits, setEdits] = useState<Record<string, ElementEdit[]>>(initialStore.content);
-  const [nodeRects, setNodeRects] = useState<Record<string, Rect>>(initialStore.nodes);
+  const [nodeEdits, setNodeEdits] = useState<Record<string, NodeEdit>>(initialStore.nodes);
+  const nodeRects = useMemo(() => {
+    const out: Record<string, Rect> = {};
+    for (const [key, edit] of Object.entries(nodeEdits)) out[key] = edit.rect;
+    return out;
+  }, [nodeEdits]);
   const [resetEpoch, setResetEpoch] = useState(0);
   const [resetArmed, setResetArmed] = useState(false);
   const resetTimerRef = useRef<number | null>(null);
@@ -231,12 +247,12 @@ export function App() {
   }, []);
   const onNodeRects = useCallback((items: { key: string; rect: Rect }[]) => {
     if (!items.length) return;
-    setNodeRects((prev) => {
+    setNodeEdits((prev) => {
       let next = prev;
       for (const { key, rect } of items) {
         const old = next[key];
-        if (old && Math.abs(old.x - rect.x) < 0.01 && Math.abs(old.y - rect.y) < 0.01 && Math.abs(old.width - rect.width) < 0.01 && Math.abs(old.height - rect.height) < 0.01) continue;
-        next = { ...next, [key]: rect };
+        if (old && sameRect(old.rect, rect)) continue;
+        next = { ...next, [key]: { rect } };
       }
       return next;
     });
@@ -358,14 +374,38 @@ export function App() {
   }, [editOn]);
 
   // 編集結果は UI 状態として持ち、マウント・テーマ変異のたびに同じ要素へ戻す。
+  // 指紋が一致しない編集は誤適用になるので、その場で捨てる。
   useEffect(() => {
     (window as unknown as Record<string, unknown>).__scEdits = edits;
+    let dropped = false;
+    const kept: Record<string, ElementEdit[]> = {};
     for (const [key, list] of Object.entries(edits)) {
       const inner = nodeElsRef.current.get(key);
       const content = inner?.querySelector('.sc-frame-content');
-      if (content) applyEdits(content, list);
+      // 未マウント（プレースホルダ・フィルタ外）は判定できないので保持する。
+      if (!content) {
+        kept[key] = list;
+        continue;
+      }
+      const applied = applyEdits(content, list);
+      if (applied.length !== list.length) dropped = true;
+      if (applied.length) kept[key] = applied;
     }
+    if (dropped) setEdits(kept);
   }, [edits, mountCount, mutation, canvasEpoch]);
+
+  // ストーリー定義が変わったら、存在しないキーの編集を捨てる。
+  useEffect(() => {
+    const keys = new Set(expanded.map((i) => i.key));
+    setEdits((prev) => {
+      const next = pruneStore({ version: EDIT_STORE_VERSION, content: prev, nodes: {} }, keys).content;
+      return Object.keys(next).length === Object.keys(prev).length ? prev : next;
+    });
+    setNodeEdits((prev) => {
+      const next = pruneStore({ version: EDIT_STORE_VERSION, content: {}, nodes: prev }, keys).nodes;
+      return Object.keys(next).length === Object.keys(prev).length ? prev : next;
+    });
+  }, [expanded]);
 
   useEffect(() => {
     const w = window as unknown as Record<string, unknown>;
@@ -375,9 +415,9 @@ export function App() {
 
   // セル rect と内容編集をストーリー単位（インスタンスキー）で永続化する。
   useEffect(() => {
-    if (!Object.keys(edits).length && !Object.keys(nodeRects).length) clearEditStore();
-    else saveEditStore({ content: edits, nodes: nodeRects });
-  }, [edits, nodeRects]);
+    if (!Object.keys(edits).length && !Object.keys(nodeEdits).length) clearEditStore();
+    else saveEditStore({ version: EDIT_STORE_VERSION, content: edits, nodes: nodeEdits });
+  }, [edits, nodeEdits]);
 
   useEffect(() => {
     const w = window as unknown as Record<string, unknown>;
@@ -583,7 +623,7 @@ export function App() {
     if (resetTimerRef.current) window.clearTimeout(resetTimerRef.current);
     setResetArmed(false);
     setEdits({});
-    setNodeRects({});
+    setNodeEdits({});
     clearEditStore();
     setResetEpoch((e) => e + 1);
     editorApiRef.current?.clear();
@@ -683,7 +723,7 @@ export function App() {
         snapOn={snapOn}
         onToggleSnap={() => setSnapOn((v) => !v)}
         resetArmed={resetArmed}
-        canReset={Object.keys(edits).length > 0 || Object.keys(nodeRects).length > 0}
+        canReset={Object.keys(edits).length > 0 || Object.keys(nodeEdits).length > 0}
         onReset={onResetEdits}
       />
       <div className="fixed inset-x-0 bottom-8 top-12">
