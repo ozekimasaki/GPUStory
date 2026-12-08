@@ -19,12 +19,6 @@ export interface MarkInput {
   target?: Element | Point | null;
 }
 
-export interface StoryWriteResult {
-  ok: boolean;
-  file?: string;
-  error?: string;
-}
-
 /** ホスト（App）が_plugins へ渡す操作。プラグインはこれ以外の経路でキャンバスを触らない。 */
 export interface PluginActions {
   fit(): void;
@@ -55,7 +49,6 @@ export interface PluginActions {
   setMarkResolved(id: string, resolved: boolean): Promise<boolean>;
   addExtraInstances(spec: Omit<ExtraInstanceSpec, 'id' | 'createdAt'>): number;
   clearExtraInstances(): void;
-  writeStory(input: { file?: string; code: string }): Promise<StoryWriteResult>;
 }
 
 export interface PluginContext {

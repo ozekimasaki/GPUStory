@@ -1,6 +1,5 @@
 import type { Rect } from '../canvas/adapter';
 import type { PluginContext } from '../plugins/types';
-import { slugify, storyFileName, templateStoryCode } from './story';
 
 export interface AiToolSpec {
   name: string;
@@ -41,21 +40,6 @@ export const AI_TOOLS: AiToolSpec[] = [
         locale: { type: 'string' },
         count: { type: 'number', description: '1〜10' },
       },
-    },
-  },
-  {
-    name: 'generate_story',
-    description:
-      '新しい story ファイル（src/stories/generated/*.story.tsx）を書いてキャンバスに追加する。code には完全な .story.tsx のソースを渡す。',
-    parameters: {
-      type: 'object',
-      properties: {
-        title: { type: 'string' },
-        description: { type: 'string' },
-        file: { type: 'string', description: 'src/stories からの相対パス。省略時は title から生成' },
-        code: { type: 'string', description: '書き込む .story.tsx の全文' },
-      },
-      required: ['title'],
     },
   },
   {
@@ -144,16 +128,6 @@ export async function executeTool(name: string, rawArgs: string, ctx: PluginCont
     });
     if (added === 0) return { ok: false, summary: '対象の story / variant が見つかりません' };
     return { ok: true, summary: `${added} セルを追加（${str(args.theme) || inst.theme}）` };
-  }
-
-  if (name === 'generate_story') {
-    const title = str(args.title, 'AI Story');
-    const description = str(args.description, title);
-    const file = str(args.file) || storyFileName(title);
-    const code = str(args.code) || templateStoryCode(title, description, slugify(title));
-    const res = await ctx.actions.writeStory({ file, code });
-    if (!res.ok) return { ok: false, summary: `story の書き込みに失敗: ${res.error ?? 'unknown'}` };
-    return { ok: true, summary: `story を生成: ${res.file ?? file}` };
   }
 
   if (name === 'add_mark') {

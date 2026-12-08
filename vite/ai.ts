@@ -1,5 +1,3 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import { loadEnv, type Plugin, type ViteDevServer } from 'vite';
 import type { IncomingMessage } from 'node:http';
 
@@ -18,9 +16,6 @@ interface ToolSpec {
 }
 
 const MAX_BODY = 4 * 1024 * 1024;
-const MAX_CODE = 200 * 1024;
-const STORY_ROOT = 'src/stories';
-const FILE_RE = /^[A-Za-z0-9_][A-Za-z0-9_./-]*\.(story|stories)\.tsx$/;
 const UPSTREAM_TIMEOUT_MS = 60_000;
 
 const pick = (...values: (string | undefined)[]): string | null => {
@@ -68,13 +63,6 @@ function readJson(req: IncomingMessage): Promise<unknown> {
     });
     req.on('error', reject);
   });
-}
-
-function resolveStory(root: string, rel: string): string | null {
-  if (!FILE_RE.test(rel) || rel.includes('..')) return null;
-  const base = path.resolve(root, STORY_ROOT);
-  const abs = path.resolve(base, rel);
-  return abs.startsWith(base + path.sep) ? abs : null;
 }
 
 interface UpstreamMessage {
@@ -130,15 +118,12 @@ async function callUpstream(
   };
 }
 
-export function aiPlugin(opts: { storiesDir?: string } = {}): Plugin {
-  const storiesName = opts.storiesDir ?? STORY_ROOT;
-  let root = process.cwd();
+export function aiPlugin(): Plugin {
   let cfg: AiConfig = { baseUrl: null, model: null, apiKey: null, configured: false, mock: true };
 
   return {
     name: 'storycanvas-ai',
     configResolved(config) {
-      root = config.root;
       const env = loadEnv(config.mode, config.root, ['STORYCANVAS_AI_', 'OPENAI_']);
       const baseUrl = pick(env.STORYCANVAS_AI_BASE_URL, env.OPENAI_BASE_URL);
       const model = pick(env.STORYCANVAS_AI_MODEL, env.OPENAI_MODEL);
@@ -178,33 +163,6 @@ export function aiPlugin(opts: { storiesDir?: string } = {}): Plugin {
                 return send(out.status >= 400 && out.status < 600 ? out.status : 502, { error: out.error ?? 'upstream error' });
               }
               return send(200, { message: out.message });
-            }
-
-            if (head === 'story') {
-              if (req.method === 'GET') {
-                const rel = url.searchParams.get('file') ?? '';
-                const abs = resolveStory(root, rel);
-                if (!abs || !fs.existsSync(abs)) return send(404, { error: 'not found' });
-                return send(200, { ok: true, file: rel, code: fs.readFileSync(abs, 'utf8') });
-              }
-              if (req.method === 'POST') {
-                const body = (await readJson(req)) as { file?: unknown; code?: unknown } | null;
-                const rel = typeof body?.file === 'string' ? body.file : '';
-                const code = typeof body?.code === 'string' ? body.code : '';
-                const abs = resolveStory(root, rel);
-                if (!abs) return send(400, { error: 'invalid file path' });
-                if (!code || code.length > MAX_CODE) return send(400, { error: 'invalid code' });
-                if (!/export\s+const\s+meta\b/.test(code)) return send(400, { error: 'code must export meta' });
-                fs.mkdirSync(path.dirname(abs), { recursive: true });
-                fs.writeFileSync(abs, code);
-                // glob を取り直すため loader を無効化してから全体リロードする。
-                const loaderId = path.resolve(root, storiesName, 'loader.ts');
-                const mod = server.moduleGraph.getModuleById(loaderId);
-                if (mod) server.moduleGraph.invalidateModule(mod);
-                server.ws.send({ type: 'full-reload', path: '*' });
-                return send(200, { ok: true, file: rel });
-              }
-              return next();
             }
 
             next();

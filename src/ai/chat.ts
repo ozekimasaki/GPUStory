@@ -10,7 +10,7 @@ export interface AiLogEntry {
 
 export const AI_SYSTEM_PROMPT = `あなたは StoryCanvas（無限キャンバスの UI カタログ）を操作するアシスタント。
 ユーザーの依頼はツール呼び出しで実行する。座標やキーは推測せず、必要なら describe_canvas で確認する。
-story を生成するときは code に完全な .story.tsx のソース（export const meta = defineStory({...}) を含む）を入れる。
+story の生成やコードの編集はしない。できる操作はツールに定義されたものだけ。
 回答は日本語で簡潔に。`;
 
 export function contextSummary(ctx: PluginContext): string {

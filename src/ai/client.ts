@@ -1,4 +1,3 @@
-import type { StoryWriteResult } from '../plugins/types';
 import { mockChat } from './mock';
 
 const API = '/__storycanvas/ai';
@@ -55,31 +54,5 @@ export async function chat(messages: ChatMessage[], tools: unknown[]): Promise<C
     return { ok: true, mock: false, message: body.message };
   } catch (e) {
     return { ok: false, mock: false, error: String(e) };
-  }
-}
-
-export async function writeStory(input: { file?: string; code: string }): Promise<StoryWriteResult> {
-  try {
-    const r = await fetch(`${API}/story`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(input),
-    });
-    const body = (await r.json()) as { ok?: boolean; file?: string; error?: string };
-    if (!r.ok || !body.ok) return { ok: false, error: body.error ?? `write ${r.status}` };
-    return { ok: true, file: body.file };
-  } catch (e) {
-    return { ok: false, error: String(e) };
-  }
-}
-
-export async function readStory(file: string): Promise<{ ok: boolean; code?: string; error?: string }> {
-  try {
-    const r = await fetch(`${API}/story?file=${encodeURIComponent(file)}`);
-    const body = (await r.json()) as { code?: string; error?: string };
-    if (!r.ok || typeof body.code !== 'string') return { ok: false, error: body.error ?? `read ${r.status}` };
-    return { ok: true, code: body.code };
-  } catch (e) {
-    return { ok: false, error: String(e) };
   }
 }

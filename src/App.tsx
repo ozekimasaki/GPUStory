@@ -49,7 +49,6 @@ import './plugins';
 import { listPlugins, plugins as pluginStore } from './plugins';
 import type { PluginActions, PluginContext } from './plugins/types';
 import { expandExtra, loadExtraSpecs, newSpecId, saveExtraSpecs, type ExtraInstanceSpec } from './ai/extra';
-import { writeStory as writeStoryFile } from './ai/client';
 
 const params = new URLSearchParams(location.search);
 const initialN = parseInt(params.get('n') ?? '0', 10) || 0;
@@ -759,7 +758,6 @@ export function App() {
       setMarkResolved: async (id, resolved) => (await bridgeRef.current?.setResolved(id, resolved)) ?? false,
       addExtraInstances,
       clearExtraInstances: () => setExtraSpecs([]),
-      writeStory: writeStoryFile,
     }),
     [
       fit,

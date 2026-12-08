@@ -4,7 +4,7 @@ import type { PluginContext } from '../plugins/types';
 import { runAiTurn, type AiLogEntry } from './chat';
 import { fetchAiStatus, type AiStatus } from './client';
 
-const EXAMPLES = ['このセルを中央に', 'ダークテーマで増やして', 'story を生成して'];
+const EXAMPLES = ['このセルを中央に', '右に 120 動かして', 'ダークテーマで 3 増やして', '注釈を付けて', 'フィルタを解除して'];
 
 export function AiPanel({ ctx, onClose }: { ctx: PluginContext; onClose: () => void }) {
   const [status, setStatus] = useState<AiStatus | null>(null);
@@ -68,7 +68,7 @@ export function AiPanel({ ctx, onClose }: { ctx: PluginContext; onClose: () => v
 
       <div ref={logRef} className="flex min-h-24 flex-1 flex-col gap-1 overflow-y-auto" aria-live="polite">
         {log.length === 0 && (
-          <p className="text-[light-dark(#71717a,#a1a1aa)]">自然言語で操作できます（例: セルを中央に / ダークテーマで増やして）。</p>
+          <p className="text-[light-dark(#71717a,#a1a1aa)]">自然言語でキャンバスを操作できます（移動・フォーカス・追加・フィルタ・注釈）。story の生成はしません。</p>
         )}
         {log.map((e) => (
           <p
