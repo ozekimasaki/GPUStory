@@ -152,6 +152,19 @@ export function agentPlugin(opts: { dir?: string; marksDir?: string } = {}): Plu
                 saveMarks();
                 return send(200, { ok: true, count: marks.length });
               }
+              if (req.method === 'PATCH') {
+                if (!sane(key)) return send(400, { error: 'invalid id' });
+                const at = marks.findIndex((m) => m.id === key);
+                if (at < 0) return send(404, { error: 'not found' });
+                const body = (await readJson(req)) as { resolved?: unknown; text?: unknown } | null;
+                if (!body) return send(400, { error: 'invalid body' });
+                const next: MarkRecord = { ...marks[at] };
+                if (typeof body.resolved === 'boolean') next.resolved = body.resolved;
+                if (typeof body.text === 'string') next.text = body.text;
+                marks[at] = next;
+                saveMarks();
+                return send(200, { ok: true, mark: next });
+              }
               if (req.method === 'DELETE') {
                 if (key) {
                   if (!sane(key)) return send(400, { error: 'invalid id' });

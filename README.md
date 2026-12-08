@@ -2,7 +2,7 @@
 
 全コンポーネント・全状態を1枚の無限キャンバスに並べ、そのまま操作し、ローカルでビジュアル差分検証できる UI カタログ。[gpucanvas](https://github.com/berkantay/gpucanvas)（WebGPU + Chrome の HTML-in-Canvas）上に、テーマ × 状態 × 画面幅 × ロケールのマトリクスを自動展開する。
 
-Phase 7（編集モード / セル内 drag・resize）まで実装済み。企画書「次世代Storybook（StoryCanvas）」に基づく。
+Phase 10（プラグイン API / AI 連動 / 注釈 UI / PR コメント同期）まで実装済み。企画書「次世代Storybook（StoryCanvas）」に基づく。
 
 ## 起動
 
@@ -41,10 +41,12 @@ GPU パスは Chrome 157 以降（デスクトップ）で既定動作。非対�
 - `src/stories/` — 独自軽量ストーリー形式（`defineStory`）・CSF アダプタ（`csf.ts`、`*.stories.tsx`）・glob ローダー（HMR 自己 accept）・合成ストレス生成・ノード内ポータル（`StoryPortal.tsx`）
 - `src/components/toplayer.tsx` — セル内トップレイヤー部品（`CellDialog` / `CellSheet` / `CellPopover`、バックドロップ含む）
 - `src/matrix/` — 直積展開（variant × theme × width × locale）・宣言寸法による決定論的グリッド・フィルタ
-- `src/shell/` — Toolbar / StatusBar / EmptyState / 計測パネル / StoryFrame（`data-theme` + `.dark` + `isolation:isolate` + マーク済み backdrop）
-- `src/agent/bridge.ts` — `createAgentView` の view 公開（debounce 800ms）・MCP リクエストのポーリング（500ms）・`createMarks` の復元
-- `vite/` — `storycanvasPlugin()`（baseline + agent の合成）、`/__storycanvas/agent/*` ミドルウェア、`.vrt` / `.agent` / `.marks` の永続化
-- `mcp/server.mjs` — stdio MCP サーバー（7 tools）
+- `src/shell/` — Toolbar / StatusBar / EmptyState / 計測パネル / MarksPanel / StoryFrame（`data-theme` + `.dark` + `isolation:isolate` + マーク済み backdrop）
+- `src/agent/bridge.ts` — `createAgentView` の view 公開（debounce 800ms）・MCP リクエストのポーリング（500ms）・`createMarks` の描画と注釈の追加 / 削除 / resolved 切替
+- `src/plugins/` — プラグイン API（`types.ts` の `StorycanvasPlugin` / `PluginContext` / `PluginActions`、`registry.ts`、`builtin.tsx` の内蔵 6 プラグイン、`external/*.plugin.tsx` の自動収集）
+- `src/ai/` — AI パネル・OpenAI 互換クライアント・ツール定義（8 種）・モック応答・追加インスタンスの永続化・story テンプレート
+- `vite/` — `storycanvasPlugin()`（baseline + agent + ai の合成）、`/__storycanvas/agent/*` と `/__storycanvas/ai/*` ミドルウェア、`.vrt` / `.agent` / `.marks` の永続化
+- `mcp/server.mjs` — stdio MCP サーバー（9 tools）
 - `src/measure/` — bench（rAF delta fps）・vrt（snapshot→diffImages）・hmr モニタ・レポート
 - `src/components/ui/` — shadcn/ui コピー6種（card / input / badge / alert / checkbox / skeleton）
 - `scripts/verify-kpi.mjs` — 実 Chrome 接続の KPI 検証スイート（puppeteer-core）
@@ -76,8 +78,13 @@ EOF
   - 内容へのドリル: 選択済みセルを再クリック（450ms 以内の同要素 2 回、または Enter）。旧手順の CDP `clickCount: 2` は不要
   - 内容の移動・リサイズ: `.sc-frame-content` 内の要素をドラッグ、se ハンドルで resize。`window.__scEdits` と inline `style.translate` を検査
   - 複数選択: 空白から `page.mouse` でマーキードラッグ → `__scNodeRects` に複数キーが出ることを検査
-  - 保持・リセット: `localStorage['storycanvas.edits.v1']` → `page.reload()` 後に再適用 → Toolbar「Reset」（2 段階確認）
+  - 保持・リセット: `localStorage['storycanvas.edits.v2']` → `page.reload()` 後に再適用 → Toolbar「Reset」（2 段階確認）
   - 参考: 旧手順の `page.mouse.click` 2 回呼び出しはブラウザ dblclick にならない（Phase 7 実測）。Phase 8 の再クリックはアプリが合成 dblclick を dispatch するため成立する
+- Phase 10: `?mode=gpu&edit=1&force=1` でプラグイン API / 注釈 UI / MCP / AI を検査（ハーネスは `../GPUStory-verify/phase10/harness-phase10.js`、成果物は同ディレクトリの `phase10.json` / `run.log`）
+  - プラグイン: `window.StoryCanvas.version` / `listPlugins()`、`registerPlugin()` → Toolbar にボタンが出る → `unregisterPlugin()` で消える、`external/*.plugin.tsx` のパネルが `ctx` の値を描画する
+  - 注釈: Marks パネルの追加 / resolved / 削除が `__scMarks`（ページ）・`GET /__storycanvas/agent/marks`（dev サーバー）・`.marks/marks.json`（ファイル）の 3 つで同じ id・同じ件数になる
+  - MCP: `tools/list` の件数、`mark` / `resolve` / `unmark` の 3 ストア一致、`pr_comment` の dryRun / 失敗時（下書き返却）・URL 解析
+  - AI: `/__storycanvas/ai/status` が `{configured:false, mock:true}` のときモック経路でツールが実行される（「このセルを中央に」「ダークテーマで増やして」「story を生成して」「フィルタを解除して」）
 - コンソール error・例外・HTTP 4xx は CDP（`Runtime.consoleAPICalled` / `Runtime.exceptionThrown` / `Network.responseReceived`）で収集し 0 件を確認
 
 補助スクリプト（puppeteer-core + 実 Chrome）は `node scripts/verify-kpi.mjs` / `node scripts/verify-csf.mjs` / `node scripts/verify-locale.mjs` に残しているが、合否の主証拠は ego lite の実行結果とし、成果物は `../GPUStory-verify/` に保存する。
@@ -161,6 +168,8 @@ EOF
 
 ### MCP ツール（7 件）
 
+Phase 3 時点の 7 件。Phase 10 で `resolve` と `pr_comment` を追加し、現行は 9 件（Phase 10 を参照）。
+
 | tool | 入力 | 動作 |
 |---|---|---|
 | `view` | `rect?`, `depth?` | 現在の agent view（要素ツリー JSON）を返す |
@@ -222,9 +231,11 @@ dev 中は `node mcp/server.mjs --base http://localhost:5174`（`STORYCANVAS_URL
 
 ### 制約
 
+Phase 3 時点のもの。2 つ目と 3 つ目は Phase 10 で解消した（Phase 10 を参照）。
+
 - MCP 単体では動かない（dev サーバー + タブが必要）。未接続時は `isError` 付きで明示
-- 注釈 UI は持たない（MCP / ファイル経由の追加・削除のみ）。`resolved` フィールドは手動編集
-- PR 自動投稿・npm 公開はしない（`export` markdown → 手動 gh、`npm pack` 可能な状態まで）
+- ~~注釈 UI は持たない（MCP / ファイル経由の追加・削除のみ）。`resolved` フィールドは手動編集~~ → Phase 10 で Marks パネル（追加 / 削除 / resolved 切替）を実装
+- ~~PR 自動投稿・npm 公開はしない（`export` markdown → 手動 gh、`npm pack` 可能な状態まで）~~ → Phase 10 で `pr_comment`（gh CLI 経由）を実装。npm 公開は引き続き行わない
 - 注釈マークは VRT のキャプチャと重なり得るため、ベースライン比較の前後では `marks` が空であることを確認する
 
 証拠: `../GPUStory-verify/phase3/`（mcp-run.json / w5-mark-pin.png / w5-mark-reload.png / w6-capture.png / pack.log / kpi3-run.log）
@@ -533,6 +544,110 @@ Phase 8 の「既知の制約」に残っていた編集モードの 5 項目を
 - DOM 300 も 3 ラウンドで差の符号が入れ替わった（現行 −1.3 / +1.9 / −0.7 fps）。全 15 run をプールすると 54.3 vs 54.5 fps で、ビルド起因の差は無い
 - 各ラウンドの最初の 1 run は新規ウィンドウのコールドスタートで 30 fps 前後に落ちる。判定からは除外せず中央値で見た
 
+## Phase 10（2026-12-08）: プラグイン API / 注釈 UI / AI 連動 / PR コメント同期
+
+企画書 Phase 3 の残り 2 項目（Git/PR コメント同期・プラグイン API）と、コア機能 4「AI エージェント協働レビュー」の残りを実装した。既存 4 パネル（Inspect / Film / Bench / VRT）は内蔵プラグインとして同じ API に載せ替え、Marks と AI の 2 パネルを同じ API で足した。
+
+### プラグイン API
+
+`src/plugins/types.ts` が公開インターフェース。`id`（`[a-z0-9-]{2,32}`）/ `title` は必須、`icon` / `placement` / `order` / `onActivate` / `render` は任意。`render` を持つプラグインだけがパネルを持ち、`onActivate` があればボタン押下でそれが走る（既定はパネル開閉）。
+
+```tsx
+// src/plugins/external/hello.plugin.tsx
+import { Sparkles } from 'lucide-react';
+import type { StorycanvasPlugin } from '../types';
+
+export const hello: StorycanvasPlugin = {
+  id: 'hello',
+  title: 'Hello',
+  icon: Sparkles,
+  placement: 'right',
+  order: 200,
+  render: (ctx) => (
+    <section className="fixed right-3 top-14 z-20 rounded-lg border p-3 text-xs">
+      {ctx.layout.instances.length} cells / {ctx.marks.length} marks
+      <button type="button" onClick={() => ctx.actions.fit()}>Fit</button>
+    </section>
+  ),
+};
+```
+
+外部プラグインの追加経路は 2 つ。
+
+| 経路 | 方法 |
+|---|---|
+| ファイル | `src/plugins/external/*.plugin.tsx` に置き、`StorycanvasPlugin` を export する（`import.meta.glob` で eager 収集） |
+| 実行時 | `window.StoryCanvas.registerPlugin(plugin)` / `unregisterPlugin(id)` / `listPlugins()` / `version`（`PLUGIN_API_VERSION = 1`） |
+
+`PluginContext` は読み取り（`canvas` / `mode` / `busy` / `zoom` / `query` / `tags` / `activeTags` / `layout` / `selection` / `selectionKey` / `drillPath` / `openIds` / `bench` / `vrt` / `baselines` / `baselineResult` / `film` / `canRecordFilm` / `marks` / `extraInstances`）、`PluginActions` は操作（`fit` / `setQuery` / `toggleTag` / `setTags` / `openPanel` / `closePanel` / `togglePanel` / `keyOfNode` / `selectLayer` / `clearSelection` / `drillTo` / `getCellRect` / `moveCell` / `focusCell` / `runBench` / `runVrt` / `saveBaselines` / `compareBaselines` / `deleteBaseline` / `refreshBaselines` / `startFilm` / `stopFilm` / `clearFilm` / `addMark` / `removeMark` / `setMarkResolved` / `addExtraInstances` / `clearExtraInstances` / `writeStory`）。Toolbar のボタン列は登録済みプラグインから生成するので、プラグインを足すだけでボタンが増える。
+
+npm publish はしない（`private: true` のまま）。`npm pack` は可能で、検証時は 93 files / 443.3 kB（unpacked 1.4 MB）。
+
+### 注釈 UI と単一ストア
+
+Marks パネル（Toolbar「Marks」）で pin / note の追加・削除・resolved 切替・markdown コピーを行う。ストアは 1 つで、ページ描画・dev サーバー・ファイル・MCP が同じものを見る。
+
+- REST: `GET/POST/DELETE/PATCH /__storycanvas/agent/marks` → `.marks/marks.json`（PATCH は `resolved` / `text` を更新）
+- ページ: `createMarks` で描画（resolved は描かない）。追加時の対象は選択中の要素、無選択ならビュー中央
+- MCP: `mark` / `marks` / `unmark` / `resolve` / `export` / `pr_comment` が同じ REST を叩き、ページへ `mark:add` / `mark:remove` を enqueue して描画を同期する
+
+### MCP 追加ツール（現行 9 tools）
+
+| tool | 入力 | 動作 |
+|---|---|---|
+| `resolve` | `id`, `resolved?` | PATCH で resolved を切り替え、ページの描画も更新 |
+| `pr_comment` | `pr`, `repo?`, `body?`, `dryRun?` | `export` の markdown（または `body`）を GitHub PR へコメント投稿 |
+
+`pr_comment` の仕様:
+
+- `pr` は PR URL / `owner/repo#N` / 番号のみ の 3 形式を解釈。`repo` 省略時は URL → `gh repo view --json nameWithOwner` の順で決める（作業ディレクトリは `STORYCANVAS_REPO_DIR`、既定は `process.cwd()`）
+- 投稿は `gh pr comment <n> --repo <repo> --body-file -` を shell なしで spawn。**トークンは扱わず、既存の gh 認証をそのまま使う**（タイムアウト 30s で SIGKILL）
+- `dryRun: true` / PR 番号が解釈できない / リポジトリが特定できない / `gh` が失敗、のいずれでも投稿せず下書きを返す（`isError` は付けない）。成功時のみ `{posted:true, repo, pr, url}`
+
+### AI 連動
+
+Toolbar「AI」で自然言語操作。プロバイダは OpenAI 互換で、`.env` で差し替える。
+
+```sh
+# .env（.env.example を参照）
+STORYCANVAS_AI_BASE_URL=http://127.0.0.1:8080/v1   # llama.cpp / oMLX / OpenAI 互換 API
+STORYCANVAS_AI_MODEL=
+STORYCANVAS_AI_API_KEY=                            # localhost の base URL では不要
+```
+
+- `STORYCANVAS_AI_*` が無ければ `OPENAI_BASE_URL` / `OPENAI_MODEL` / `OPENAI_API_KEY` にフォールバックする
+- キーは Vite の dev サーバー（`/__storycanvas/ai/*`）だけが読む。ブラウザへ渡るのは `GET /status` の `{configured, mock, model, baseUrl}` だけ（**キーは返さない**）。`POST /chat` はサーバー側から `${base}/chat/completions` を叩く（60s タイムアウト、tools 非対応エンドポイントは 400 で tools なし再試行）
+- 未設定（`configured: false`）のときはモック応答に落ちる。**キーが無くてもビルドと既存テストは通る**。パネルのチップは `mock` / `live: <model>` で切り替わる
+- ツールは 8 種: `center_cell` / `focus_cell` / `move_cell` / `add_instances` / `generate_story` / `add_mark` / `set_filter` / `describe_canvas`。1 ターンで最大 2 ラウンドまでツール実行する
+- story 生成は `src/stories/**` に限定。ファイル名は `^[A-Za-z0-9_][A-Za-z0-9_./-]*\.(story|stories)\.tsx$` かつ `..` 不可、200KB 以下、`export const meta` を含むこと。書き込み後に loader を無効化して full-reload する。`src/stories/generated/` は `.gitignore` と `tsconfig.json` の exclude に入れてあり、生成コードが `tsc --noEmit` を壊さない
+- `add_instances` の追加セルは `localStorage['storycanvas.ai.instances.v1']` に永続化。同一 (variantId, theme, width, locale) だと layout が 1 セルに畳むため、追加分は `variant#<specId>-<i>` の固有 variantId を持つ（件数はアクション側 1〜50、AI ツール経由 1〜10）
+
+### 検証結果（2026-12-08・ego lite / ego-browser nodejs）
+
+実出力: `../GPUStory-verify/phase10/`（`harness-phase10.js` / `phase10.json` / `run.log`）。`bad`（console error / 例外 / HTTP 4xx）は 0 件。
+
+| 検証 | 実測 | 判定 |
+|---|---|---|
+| プラグイン API | `window.StoryCanvas.version === 1`、builtin `inspector / film / bench / vrt / marks / ai`、実行時 register → ボタン出現 / unregister → 消失、`external/*.plugin.tsx` のパネルが `instances=8 marks=0 extra=0 mode=gpu` を描画し 2 回目で閉じた | **合格** |
+| 注釈 UI | 追加でページ / dev サーバー / ファイルがすべて 1 件かつ同一 id、対象は `point:` フォールバックではなく実 agent-view id。resolved が 3 つすべてに伝播、削除で 3 つとも 0 | **合格** |
+| MCP tools/list | 9 tools（`view, find, capture, mark, marks, unmark, resolve, export, pr_comment`） | **合格** |
+| MCP 注釈の統合 | `mark` → 3 ストア 1 件、`resolve` → 3 ストア resolved、`unmark` → 3 ストア 0 | **合格** |
+| `pr_comment` dryRun | `投稿しませんでした（dryRun）。対象: ozekimasaki/GPUStory#1` + 下書き、`isError: false` | **合格** |
+| `pr_comment` 失敗時 | 存在しない PR 999999 で `投稿しませんでした（gh が失敗: GraphQL: Could not resolve to a PullRequest ...）` + 下書き、`isError: false` | **合格** |
+| `pr_comment` URL 解析 | PR URL から `ozekimasaki/GPUStory#999998` を解決 | **合格** |
+| AI モック: 「このセルを中央に」 | `center_cell` がノード rect を (0, 56) → (197, 588) へ移動。期待値（bounds 中央）と一致、store とも一致 | **合格** |
+| AI モック: 「ダークテーマで増やして」 | `add_instances` で 8 → 10 セル。キーは `demo/locale/actions#<specId>-1/dark/375/en` / `-2`、タグ `ai`、`storycanvas.ai.instances.v1` に永続化 | **合格** |
+| AI モック: 「story を生成して」 | `src/stories/generated/ai-story.story.tsx` を書き込み、フィルタ解除後に `generated/ai-story/*` が 12 セル出現 | **合格** |
+| AI モック: 「フィルタを解除して」 | `set_filter` でクエリがクリアされる | **合格** |
+| 既存検証スイート（Phase 9 ハーネス再実行） | GPU `bad 0` / DOM `bad 0`。前回ベースラインとの差分はサブピクセル浮動小数ノイズと GPU の `appliedTranslate` 表記（`16.0001px` → `16px`）のみ、boolean アサーションは全て一致 | **合格** |
+| `tsc --noEmit` / `vite build` / `npm pack --dry-run` | いずれも exit 0、93 files / 443.3 kB | **合格** |
+
+### 未検証と必要な設定
+
+- **実 LLM との疎通は未検証**（資格情報が無いため）。検証はモック経路（`/status` が `{configured:false, mock:true}`）でのみ行った。実 API を叩くには `.env` に `STORYCANVAS_AI_BASE_URL` / `STORYCANVAS_AI_MODEL`（外部 API なら `STORYCANVAS_AI_API_KEY`）を設定して dev サーバーを再起動する。有料 API への呼び出しは行っていない
+- **実際の PR へのコメント投稿は未実施**。dryRun と、存在しない PR 番号での失敗経路（下書き返却）だけを検証した
+- `generate_story` のモックはテンプレート（glisse `Button` の 3 variant）を書き込む。実 LLM ではモデルが `code` を返す
+
 ## 既知の制約
 
 外部要因または上流の挙動によるもので、このリポジトリの実装では解消できないもの。
@@ -540,6 +655,7 @@ Phase 8 の「既知の制約」に残っていた編集モードの 5 項目を
 - **glisse のアイドル CPU**: glisse コンポーネントはインスタンス毎の rAF / ResizeObserver を持つ。gpucanvas のパーク（`content-visibility:hidden`）と組み合わせるとジオメトリ変化がフィードバックループになり、数百インスタンスでアイドル時も CPU を消費する（実測: 192 glisse インスタンスありで renderer ~110%、stress のみで ~18%／uncapped rAF 環境）。`?lod=1` の合成プレースホルダは overview で全 glisse を unmount するため idle 4.5% まで下がるが、overview はスケルトン近似になる。KPI のキャンバス性能は stress のみの系列でも併記する
 - **DOM snapshot の忠実度**: SnapDOM（foreignObject）は liquid glass の blend / 屈折を完全再現しない。DOM モードの VRT は参考値
 - **gpucanvas の API 変動**: v0.7 で API 変動の可能性あり。アダプタ層以外から gpucanvas を import しないこと
+- **実 LLM との疎通は未検証**: AI 連動はモック経路（`/status` が `{configured:false, mock:true}`）でのみ検証した。実 API での動作確認には `.env` 設定後の再検証が必要（Phase 10 の「未検証と必要な設定」を参照）
 
 ## 仕様判断（制約ではない）
 
@@ -552,3 +668,6 @@ Phase 8 の「既知の制約」に残っていた編集モードの 5 項目を
 - **指紋が一致しない編集は保存側でも捨てる**: 構造指紋（`tagName\|子数\|先頭 4 子の tag\|textLength`）が一致しない要素への適用は誤適用になるため、適用時に破棄して store からも外す。自動移行は行わない
 - **v1 store は移行せず破棄**: `storycanvas.edits.v1` は指紋を持たず検証できないため、読み込み時に削除する。誤適用を防ぐことを優先した
 - **セル枠と内容の混在選択は扱わない**: `clampTransform` は全レイヤー同一スコープのときだけクランプし、混在時は何もしない。スコープごとに操作モデルが違う（セル = キャンバス bounds、内容 = セル body 内）ため
+- **AI キーは dev サーバー側だけが読む**: ブラウザが受け取るのは `/__storycanvas/ai/status` の `{configured, mock, baseUrl, model}` だけ。キーはバンドルにも localStorage にも入らない
+- **生成 story は `src/stories/generated/` に隔離**: `.gitignore` と `tsconfig.json` の exclude に入れ、LLM が書いたコードが `tsc --noEmit` や既存テストを壊さない。書き込み前にファイル名 regex / 200KB 上限 / `export const meta` を検証する
+- **PR 投稿は gh CLI 経由**: トークンを発行・保持せず、既存の gh 認証をそのまま使う。shell を介さない spawn で `gh pr comment` を呼び、dryRun と失敗時は投稿せず下書きを返す

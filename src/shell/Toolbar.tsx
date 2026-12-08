@@ -1,5 +1,6 @@
-import type { ReactNode, RefObject } from 'react';
-import { Film, Gauge, GitCompare, Layers, Magnet, Maximize, Pencil, RotateCcw, ScanSearch, Search } from 'lucide-react';
+import { Fragment, type ReactNode, type RefObject } from 'react';
+import { Layers, Magnet, Maximize, Pencil, RotateCcw, Search } from 'lucide-react';
+import type { StorycanvasPlugin } from '../plugins/types';
 
 export type ModeSetting = 'auto' | 'gpu' | 'dom';
 
@@ -12,14 +13,11 @@ interface ToolbarProps {
   modeSetting: ModeSetting;
   onMode: (m: ModeSetting) => void;
   onFit: () => void;
-  onBench: () => void;
-  onVrt: () => void;
   busy: boolean;
   searchRef: RefObject<HTMLInputElement | null>;
-  inspectorOpen: boolean;
-  onToggleInspector: () => void;
-  filmOpen: boolean;
-  onToggleFilm: () => void;
+  plugins: readonly StorycanvasPlugin[];
+  openIds: ReadonlySet<string>;
+  onPlugin: (id: string) => void;
   lodOn: boolean;
   onToggleLod: () => void;
   editOn: boolean;
@@ -42,14 +40,11 @@ export function Toolbar({
   modeSetting,
   onMode,
   onFit,
-  onBench,
-  onVrt,
   busy,
   searchRef,
-  inspectorOpen,
-  onToggleInspector,
-  filmOpen,
-  onToggleFilm,
+  plugins,
+  openIds,
+  onPlugin,
   lodOn,
   onToggleLod,
   editOn,
@@ -134,14 +129,24 @@ export function Toolbar({
         {modeButton('auto', 'Auto')}
       </div>
       {actionButton('Fit', <Maximize size={13} aria-hidden />, onFit)}
-      {actionButton('Inspect', <ScanSearch size={13} aria-hidden />, onToggleInspector, false, inspectorOpen)}
       {actionButton('Edit', <Pencil size={13} aria-hidden />, onToggleEdit, false, editOn)}
       {editOn && actionButton(snapOn ? 'Snap' : 'Snap off', <Magnet size={13} aria-hidden />, onToggleSnap, false, snapOn)}
       {editOn && actionButton(resetArmed ? 'Reset?' : 'Reset', <RotateCcw size={13} aria-hidden />, onReset, !canReset && !resetArmed)}
-      {actionButton('Film', <Film size={13} aria-hidden />, onToggleFilm, false, filmOpen)}
       {actionButton('LOD', <Layers size={13} aria-hidden />, onToggleLod, false, lodOn)}
-      {actionButton('Bench', <Gauge size={13} aria-hidden />, onBench, busy)}
-      {actionButton('VRT', <GitCompare size={13} aria-hidden />, onVrt, busy)}
+      {plugins.map((plugin) => {
+        const Icon = plugin.icon;
+        return (
+          <Fragment key={plugin.id}>
+            {actionButton(
+              plugin.title,
+              Icon ? <Icon size={13} aria-hidden /> : null,
+              () => onPlugin(plugin.id),
+              busy && !!plugin.onActivate,
+              openIds.has(plugin.id),
+            )}
+          </Fragment>
+        );
+      })}
     </header>
   );
 }

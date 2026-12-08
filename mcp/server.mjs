@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { randomUUID } from 'node:crypto';
+import { spawn } from 'node:child_process';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
@@ -49,6 +50,59 @@ function flatten(tree, out = []) {
     if (n.children) flatten(n.children, out);
   }
   return out;
+}
+
+const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const GH_CWD = process.env.STORYCANVAS_REPO_DIR ?? process.cwd();
+
+/** gh を shell なしで実行する。トークンは扱わず、既存の gh 認証をそのまま使う。 */
+function run(cmd, args, { input, timeout = 30000 } = {}) {
+  return new Promise((resolve) => {
+    const child = spawn(cmd, args, { cwd: GH_CWD, stdio: ['pipe', 'pipe', 'pipe'] });
+    let out = '';
+    let err = '';
+    const timer = setTimeout(() => child.kill('SIGKILL'), timeout);
+    child.stdout.on('data', (d) => (out += d));
+    child.stderr.on('data', (d) => (err += d));
+    child.on('error', (e) => {
+      clearTimeout(timer);
+      resolve({ code: -1, out, err: String(e?.message ?? e) });
+    });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      resolve({ code, out, err });
+    });
+    child.stdin.end(input ?? '');
+  });
+}
+
+function parsePr(input) {
+  const s = String(input ?? '').trim();
+  const url = /^https?:\/\/[^/]+\/([^/]+)\/([^/]+)\/pull\/(\d+)/.exec(s);
+  if (url) return { repo: `${url[1]}/${url[2]}`, number: Number(url[3]) };
+  const short = /^([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)#(\d+)$/.exec(s);
+  if (short) return { repo: short[1], number: Number(short[2]) };
+  if (/^\d+$/.test(s)) return { repo: null, number: Number(s) };
+  return { repo: null, number: null };
+}
+
+async function detectRepo() {
+  const r = await run('gh', ['repo', 'view', '--json', 'nameWithOwner', '-q', '.nameWithOwner']);
+  const name = r.out.trim();
+  return r.code === 0 && REPO_RE.test(name) ? name : null;
+}
+
+async function exportMarkdown() {
+  const r = await http('/marks');
+  const open = (r.body?.marks ?? []).filter((m) => !m.resolved);
+  const lines = ['## StoryCanvas marks', ''];
+  if (open.length === 0) lines.push('_no open marks_');
+  for (const m of open) {
+    lines.push(
+      `- **${m.kind}** \`${m.targetId.slice(0, 12)}\`${m.toId ? ` → \`${m.toId.slice(0, 12)}\`` : ''}${m.text ? ` — ${m.text}` : ''} (${m.createdAt})`,
+    );
+  }
+  return lines.join('\n');
 }
 
 const TOOLS = [
@@ -109,9 +163,33 @@ const TOOLS = [
     inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] },
   },
   {
+    name: 'resolve',
+    description: '注釈の解決状態を切り替える（.marks/marks.json を更新し、開いているタブの描画も切り替える）。',
+    inputSchema: {
+      type: 'object',
+      properties: { id: { type: 'string' }, resolved: { type: 'boolean', description: '省略時は true' } },
+      required: ['id'],
+    },
+  },
+  {
     name: 'export',
-    description: '未解決の注釈を markdown にまとめる。PR コメントへの投稿は行わない（手動 gh 用の出力）。',
+    description: '未解決の注釈を markdown にまとめる。PR へ投稿するには pr_comment を使う。',
     inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'pr_comment',
+    description:
+      'export の markdown（または body）を GitHub PR へコメント投稿する。投稿は gh CLI の既存認証経由で行い、トークンは扱わない。dryRun と失敗時は投稿せず下書きを返す。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        pr: { type: ['string', 'number'], description: 'PR 番号、owner/repo#123、または PR の URL' },
+        repo: { type: 'string', description: 'owner/repo。省略時は URL から、無ければ gh repo view で推定' },
+        body: { type: 'string', description: '投稿する本文。省略時は未解決の注釈の markdown' },
+        dryRun: { type: 'boolean', description: 'true なら投稿せず、対象と下書きだけ返す' },
+      },
+      required: ['pr'],
+    },
   },
 ];
 
@@ -187,20 +265,41 @@ async function dispatch(name, args) {
     await requestPage({ id: randomUUID(), kind: 'mark:remove', markId: args.id }).catch(() => null);
     return text(JSON.stringify({ id: args.id, removed: true }));
   }
+  if (name === 'resolve') {
+    const resolved = args.resolved !== false;
+    const id = String(args.id ?? '');
+    const patched = await http(`/marks/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ resolved }),
+    });
+    if (patched.status !== 200) return fail(new Error(`resolve failed (${patched.status})`));
+    // タブ側の描画を切り替える（解決済みは描かない）。
+    await requestPage({ id: randomUUID(), kind: 'mark:add', mark: patched.body.mark }).catch(() => null);
+    return text(JSON.stringify({ id, resolved, applied: true }));
+  }
   if (name === 'export') {
-    const r = await http('/marks');
-    const open = (r.body?.marks ?? []).filter((m) => !m.resolved);
-    const lines = ['## StoryCanvas marks', ''];
-    if (open.length === 0) lines.push('_no open marks_');
-    for (const m of open) {
-      lines.push(`- **${m.kind}** \`${m.targetId.slice(0, 12)}\`${m.toId ? ` → \`${m.toId.slice(0, 12)}\`` : ''}${m.text ? ` — ${m.text}` : ''} (${m.createdAt})`);
-    }
-    return text(lines.join('\n'));
+    return text(await exportMarkdown());
+  }
+  if (name === 'pr_comment') {
+    const parsed = parsePr(args.pr);
+    const repo = REPO_RE.test(String(args.repo ?? '')) ? String(args.repo) : (parsed.repo ?? (await detectRepo()));
+    const number = parsed.number;
+    const body = typeof args.body === 'string' && args.body.trim() ? args.body : await exportMarkdown();
+    const target = repo && number ? `${repo}#${number}` : '未確定';
+    const draft = (reason) =>
+      text([`投稿しませんでした（${reason}）。`, `対象: ${target}`, '', '--- 下書き ---', '', body].join('\n'));
+    if (!number) return draft('PR 番号を解釈できません');
+    if (!repo) return draft('リポジトリを特定できません（repo 引数か gh repo view を確認）');
+    if (args.dryRun === true) return draft('dryRun');
+    const r = await run('gh', ['pr', 'comment', String(number), '--repo', repo, '--body-file', '-'], { input: body });
+    if (r.code !== 0) return draft(`gh が失敗: ${(r.err || r.out).trim().slice(0, 400)}`);
+    return text(JSON.stringify({ posted: true, repo, pr: number, url: r.out.trim() }));
   }
   return fail(new Error(`unknown tool: ${name}`));
 }
 
-const server = new Server({ name: 'storycanvas', version: '0.2.0' }, { capabilities: { tools: {} } });
+const server = new Server({ name: 'storycanvas', version: '0.3.0' }, { capabilities: { tools: {} } });
 server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: TOOLS }));
 server.setRequestHandler(CallToolRequestSchema, async (req) => {
   try {

@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { CanvasNode, CanvasStage } from './canvas/CanvasStage';
 import { EditorBridge, type EditorApi } from './canvas/EditorBridge';
 import { createLodGate } from './canvas/lod';
@@ -22,10 +22,6 @@ import { StoryFrame } from './shell/StoryFrame';
 import { Toolbar, type ModeSetting } from './shell/Toolbar';
 import { StatusBar } from './shell/StatusBar';
 import { EmptyState } from './shell/EmptyState';
-import { BenchPanel } from './shell/BenchPanel';
-import { VrtPanel } from './shell/VrtPanel';
-import { InspectorPanel } from './shell/InspectorPanel';
-import { FilmstripPanel } from './shell/FilmstripPanel';
 import { useFilmstrip } from './shell/useFilmstrip';
 import { useProgressiveMount } from './shell/useProgressiveMount';
 import { storyStore } from './stories/store';
@@ -45,9 +41,15 @@ import {
   type BaselineCompareResult,
 } from './measure/baselines';
 import type { BaselineMeta } from '../vite/baselines';
+import type { MarkRecord } from '../vite/agent';
 import { startHmrMonitor } from './measure/hmr';
 import { startAgentBridge, type AgentBridge } from './agent/bridge';
 import { heapMB } from './measure/memory';
+import './plugins';
+import { listPlugins, plugins as pluginStore } from './plugins';
+import type { PluginActions, PluginContext } from './plugins/types';
+import { expandExtra, loadExtraSpecs, newSpecId, saveExtraSpecs, type ExtraInstanceSpec } from './ai/extra';
+import { writeStory as writeStoryFile } from './ai/client';
 
 const params = new URLSearchParams(location.search);
 const initialN = parseInt(params.get('n') ?? '0', 10) || 0;
@@ -143,10 +145,18 @@ export function App() {
   const effectiveMode = modeSetting === 'auto' ? (supported ? 'gpu' : 'dom') : modeSetting === 'gpu' && !supported ? 'dom' : modeSetting;
 
   const baseExpanded = useMemo(() => expandStories(registry.stories, { includeAnimated }), [registry, includeAnimated]);
+  const [extraSpecs, setExtraSpecs] = useState<ExtraInstanceSpec[]>(loadExtraSpecs);
   const expanded = useMemo(() => {
-    if (n <= baseExpanded.length) return baseExpanded;
-    return expandStories([...registry.stories, makeStressStory(n - baseExpanded.length)], { includeAnimated });
-  }, [registry, includeAnimated, n, baseExpanded]);
+    const base =
+      n <= baseExpanded.length
+        ? baseExpanded
+        : expandStories([...registry.stories, makeStressStory(n - baseExpanded.length)], { includeAnimated });
+    if (extraSpecs.length === 0) return base;
+    return [...base, ...expandExtra(extraSpecs, registry.stories, { includeAnimated })];
+  }, [registry, includeAnimated, n, baseExpanded, extraSpecs]);
+  useEffect(() => {
+    saveExtraSpecs(extraSpecs);
+  }, [extraSpecs]);
   const filtered = useMemo(() => filterInstances(expanded, query, activeTags), [expanded, query, activeTags]);
   const capped = useMemo(() => {
     if (effectiveMode !== 'dom') return { list: filtered, capped: false };
@@ -228,7 +238,35 @@ export function App() {
   const [busy, setBusy] = useState(false);
   const [selection, setSelection] = useState<Layer[]>([]);
   const [drillPath, setDrillPath] = useState<Element[]>([]);
-  const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [openIds, setOpenIds] = useState<ReadonlySet<string>>(() => new Set<string>());
+  const ctxRef = useRef<PluginContext | null>(null);
+  const openPanel = useCallback((id: string) => {
+    setOpenIds((prev) => (prev.has(id) ? prev : new Set(prev).add(id)));
+  }, []);
+  const closePanel = useCallback((id: string) => {
+    setOpenIds((prev) => {
+      if (!prev.has(id)) return prev;
+      const next = new Set(prev);
+      next.delete(id);
+      return next;
+    });
+  }, []);
+  /** onActivate を持つプラグインは押下で実行しつつパネルを開き、持たないものは開閉だけ。 */
+  const togglePanel = useCallback((id: string) => {
+    const plugin = listPlugins().find((p) => p.id === id);
+    const ctx = ctxRef.current;
+    if (plugin?.onActivate && ctx) {
+      plugin.onActivate(ctx);
+      openPanel(id);
+      return;
+    }
+    setOpenIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, [openPanel]);
   const [editOn, setEditOn] = useState(() => params.get('edit') === '1');
   const [snapOn, setSnapOn] = useState(() => params.get('snap') !== '0');
   const initialStore = useMemo(loadEditStore, []);
@@ -257,15 +295,16 @@ export function App() {
       return next;
     });
   }, []);
-  const onDrill = useCallback((el: Element) => {
-    setDrillPath((prev) => (prev[prev.length - 1] === el ? prev : [...prev, el]));
-    setInspectorOpen(true);
-  }, []);
+  const onDrill = useCallback(
+    (el: Element) => {
+      setDrillPath((prev) => (prev[prev.length - 1] === el ? prev : [...prev, el]));
+      openPanel('inspector');
+    },
+    [openPanel],
+  );
   const drillTo = useCallback((index: number) => {
     setDrillPath((prev) => (index < 0 ? [] : prev.slice(0, index + 1)));
   }, []);
-  const [filmOpen, setFilmOpen] = useState(false);
-  const [vrtOpen, setVrtOpen] = useState(false);
 
   const keyOfNode = useCallback((el: Element): string | null => {
     const c = canvasRef.current;
@@ -287,6 +326,7 @@ export function App() {
 
   const bridgeRef = useRef<AgentBridge | null>(null);
   const [agentStatus, setAgentStatus] = useState({ ageMs: 0, marks: 0 });
+  const [marks, setMarks] = useState<MarkRecord[]>([]);
   const agentCtxRef = useRef<{ bounds: Rect; nameOf: (el: Element) => string | null }>({
     bounds: { x: 0, y: 0, width: 0, height: 0 },
     nameOf: () => null,
@@ -306,6 +346,7 @@ export function App() {
       bounds: () => agentCtxRef.current.bounds,
       nameOf: (el) => agentCtxRef.current.nameOf(el),
       onStatus: setAgentStatus,
+      onMarks: setMarks,
     });
     bridgeRef.current = bridge;
     return () => {
@@ -630,6 +671,172 @@ export function App() {
     setSelection([]);
   }, [resetArmed]);
 
+  const layoutRef = useRef(layout);
+  layoutRef.current = layout;
+  const nodeRectsRef = useRef(nodeRects);
+  nodeRectsRef.current = nodeRects;
+  const registryRef = useRef(registry);
+  registryRef.current = registry;
+  const selectionRef = useRef(selection);
+  selectionRef.current = selection;
+
+  const getCellRect = useCallback((key: string): Rect | null => {
+    const inst = layoutRef.current.instances.find((i) => i.key === key);
+    return inst ? nodeRectsRef.current[key] ?? inst.rect : null;
+  }, []);
+
+  const moveCell = useCallback((key: string, rect: Rect) => {
+    setNodeEdits((prev) => ({ ...prev, [key]: { rect } }));
+  }, []);
+
+  const focusCell = useCallback(
+    (key: string) => {
+      const c = canvasRef.current;
+      const rect = getCellRect(key);
+      if (!c || !rect) return;
+      const w = c.surface.clientWidth;
+      const h = c.surface.clientHeight;
+      const zoom = Math.min(1.5, Math.max(0.2, fitBounds(rect, w, h, 96).zoom));
+      c.setCamera({ zoom, x: rect.x + rect.width / 2 - w / (2 * zoom), y: rect.y + rect.height / 2 - h / (2 * zoom) });
+    },
+    [getCellRect],
+  );
+
+  const selectLayer = useCallback((layer: Layer) => {
+    setDrillPath([]);
+    editorApiRef.current?.set([layer]);
+  }, []);
+
+  const clearSelection = useCallback(() => {
+    editorApiRef.current?.clear();
+    setSelection([]);
+    setDrillPath([]);
+  }, []);
+
+  const toggleTag = useCallback((t: string) => {
+    setActiveTags((prev) => (prev.includes(t) ? prev.filter((x) => x !== t) : [...prev, t]));
+  }, []);
+
+  const addExtraInstances = useCallback((spec: Omit<ExtraInstanceSpec, 'id' | 'createdAt'>): number => {
+    const meta = registryRef.current.stories.find((s) => s.id === spec.storyId);
+    const variant = meta?.variants.find((v) => v.id === spec.variantId);
+    if (!meta || !variant) return 0;
+    const count = Math.min(50, Math.max(1, Math.round(spec.count)));
+    setExtraSpecs((prev) => [...prev, { ...spec, count, id: newSpecId(), createdAt: new Date().toISOString() }]);
+    return count;
+  }, []);
+
+  const actions = useMemo<PluginActions>(
+    () => ({
+      fit,
+      setQuery,
+      toggleTag,
+      setTags: setActiveTags,
+      openPanel,
+      closePanel,
+      togglePanel,
+      keyOfNode,
+      selectLayer,
+      clearSelection,
+      drillTo,
+      getCellRect,
+      moveCell,
+      focusCell,
+      runBench: () => void onBench(),
+      runVrt: (count?: number) => void onVrt(count),
+      saveBaselines: (label: string) => void onSaveBaselines(label),
+      compareBaselines: (label: string) => void onCompareBaselines(label),
+      deleteBaseline: onDeleteBaseline,
+      refreshBaselines,
+      startFilm: film.start,
+      stopFilm: film.stop,
+      clearFilm: film.clear,
+      addMark: async (input) => {
+        const target = input.target === undefined ? selectionRef.current[0]?.[0] ?? null : input.target;
+        return (await bridgeRef.current?.addMark({ ...input, target })) ?? null;
+      },
+      removeMark: async (id) => (await bridgeRef.current?.removeMark(id)) ?? false,
+      setMarkResolved: async (id, resolved) => (await bridgeRef.current?.setResolved(id, resolved)) ?? false,
+      addExtraInstances,
+      clearExtraInstances: () => setExtraSpecs([]),
+      writeStory: writeStoryFile,
+    }),
+    [
+      fit,
+      toggleTag,
+      openPanel,
+      closePanel,
+      togglePanel,
+      keyOfNode,
+      selectLayer,
+      clearSelection,
+      drillTo,
+      getCellRect,
+      moveCell,
+      focusCell,
+      onBench,
+      onVrt,
+      onSaveBaselines,
+      onCompareBaselines,
+      onDeleteBaseline,
+      refreshBaselines,
+      film.start,
+      film.stop,
+      film.clear,
+      addExtraInstances,
+    ],
+  );
+
+  const pluginList = useSyncExternalStore(pluginStore.subscribe, pluginStore.getSnapshot);
+  const ctx = useMemo<PluginContext>(
+    () => ({
+      canvas: canvasRef.current,
+      mode: effectiveMode,
+      busy,
+      zoom: canvasRef.current ? canvasRef.current.getCamera().zoom : 1,
+      query,
+      tags,
+      activeTags,
+      layout,
+      selection,
+      selectionKey,
+      drillPath,
+      openIds,
+      bench: benchResult,
+      vrt: vrtResult,
+      baselines,
+      baselineResult,
+      film,
+      canRecordFilm: !!filmTarget,
+      marks,
+      extraInstances: extraSpecs,
+      actions,
+    }),
+    [
+      canvasEpoch,
+      effectiveMode,
+      busy,
+      query,
+      tags,
+      activeTags,
+      layout,
+      selection,
+      selectionKey,
+      drillPath,
+      openIds,
+      benchResult,
+      vrtResult,
+      baselines,
+      baselineResult,
+      film,
+      filmTarget,
+      marks,
+      extraSpecs,
+      actions,
+    ],
+  );
+  ctxRef.current = ctx;
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
@@ -701,21 +908,15 @@ export function App() {
         onQuery={setQuery}
         tags={tags}
         activeTags={activeTags}
-        onToggleTag={(t) => setActiveTags((prev) => (prev.includes(t) ? prev.filter((x) => x !== t) : [...prev, t]))}
+        onToggleTag={toggleTag}
         modeSetting={modeSetting}
         onMode={switchMode}
         onFit={fit}
-        onBench={() => void onBench()}
-        onVrt={() => {
-          setVrtOpen(true);
-          void onVrt();
-        }}
         busy={busy}
         searchRef={searchRef}
-        inspectorOpen={inspectorOpen}
-        onToggleInspector={() => setInspectorOpen((v) => !v)}
-        filmOpen={filmOpen}
-        onToggleFilm={() => setFilmOpen((v) => !v)}
+        plugins={pluginList}
+        openIds={openIds}
+        onPlugin={togglePanel}
         lodOn={lodOn}
         onToggleLod={() => setLodOn((v) => !v)}
         editOn={editOn}
@@ -782,53 +983,8 @@ export function App() {
         editScope={editScope}
         snapOn={snapOn}
       />
-      {benchResult && <BenchPanel result={benchResult} onClose={() => setBenchResult(null)} />}
-      {inspectorOpen && canvasRef.current && (
-        <InspectorPanel
-          canvas={canvasRef.current}
-          selection={selection}
-          drillPath={drillPath}
-          zoom={stats ? canvasRef.current.getCamera().zoom : 1}
-          keyOfNode={keyOfNode}
-          onSelect={(layer) => {
-            setDrillPath([]);
-            editorApiRef.current?.set([layer]);
-          }}
-          onDrillTo={drillTo}
-          onClear={() => {
-            editorApiRef.current?.clear();
-            setSelection([]);
-            setDrillPath([]);
-          }}
-          onClose={() => setInspectorOpen(false)}
-        />
-      )}
-      {filmOpen && (
-        <FilmstripPanel
-          state={film}
-          canStart={!!filmTarget}
-          onStart={film.start}
-          onStop={film.stop}
-          onClear={film.clear}
-          onClose={() => setFilmOpen(false)}
-        />
-      )}
-      {vrtOpen && (
-        <VrtPanel
-          result={vrtResult}
-          baselineResult={baselineResult}
-          baselines={baselines}
-          busy={busy}
-          onSaveBaselines={(label) => void onSaveBaselines(label)}
-          onCompare={(label) => void onCompareBaselines(label)}
-          onDeleteBaseline={onDeleteBaseline}
-          onRefreshBaselines={refreshBaselines}
-          onClose={() => {
-            setVrtOpen(false);
-            setVrtResult(null);
-            setBaselineResult(null);
-          }}
-        />
+      {pluginList.map((plugin) =>
+        plugin.render && openIds.has(plugin.id) ? <Fragment key={plugin.id}>{plugin.render(ctx)}</Fragment> : null,
       )}
     </div>
   );
