@@ -15,14 +15,15 @@ export interface MarkRecord {
 }
 
 export type AgentRequest =
-  | { id: string; kind: 'view' }
-  | { id: string; kind: 'capture'; target: string; scale?: number }
+  | { id: string; kind: 'tool'; name: string; arguments?: Record<string, unknown> }
   | { id: string; kind: 'mark:add'; mark: MarkRecord }
   | { id: string; kind: 'mark:remove'; markId: string };
 
 export interface AgentResult {
   id: string;
   ok: boolean;
+  /** `kind: 'tool'` の実行結果（ToolResult の JSON）。 */
+  result?: unknown;
   pngBase64?: string;
   width?: number;
   height?: number;
@@ -181,7 +182,7 @@ export function agentPlugin(opts: { dir?: string; marksDir?: string } = {}): Plu
             if (head === 'requests') {
               if (req.method === 'POST') {
                 const body = (await readJson(req)) as AgentRequest | null;
-                if (!body || !sane(body.id) || !['view', 'capture', 'mark:add', 'mark:remove'].includes(body.kind)) {
+                if (!body || !sane(body.id) || !['tool', 'mark:add', 'mark:remove'].includes(body.kind)) {
                   return send(400, { error: 'invalid request' });
                 }
                 queue.push({ req: body, at: Date.now() });

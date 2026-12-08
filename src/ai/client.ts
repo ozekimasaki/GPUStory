@@ -1,4 +1,5 @@
-import { mockChat } from './mock';
+import { mockChat } from '../core/index.ts';
+import type { ChatMessage, ChatResult, ToolSpec } from '../core/index.ts';
 
 const API = '/__storycanvas/ai';
 
@@ -7,26 +8,6 @@ export interface AiStatus {
   model: string | null;
   baseUrl: string | null;
   mock: boolean;
-}
-
-export interface ToolCall {
-  id: string;
-  name: string;
-  arguments: string;
-}
-
-export interface ChatMessage {
-  role: 'system' | 'user' | 'assistant' | 'tool';
-  content: string;
-  tool_calls?: ToolCall[];
-  tool_call_id?: string;
-}
-
-export interface ChatResult {
-  ok: boolean;
-  mock: boolean;
-  message?: ChatMessage;
-  error?: string;
 }
 
 export async function fetchAiStatus(): Promise<AiStatus> {
@@ -40,7 +21,7 @@ export async function fetchAiStatus(): Promise<AiStatus> {
 }
 
 /** 未設定ならモック応答に落とす。実 API を叩くのは dev サーバーが設定を持つときだけ。 */
-export async function chat(messages: ChatMessage[], tools: unknown[]): Promise<ChatResult> {
+export async function chat(messages: ChatMessage[], tools: ToolSpec[]): Promise<ChatResult> {
   const status = await fetchAiStatus();
   if (!status.configured) return mockChat(messages);
   try {

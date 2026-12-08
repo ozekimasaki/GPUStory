@@ -1,5 +1,6 @@
 import { loadEnv, type Plugin, type ViteDevServer } from 'vite';
 import type { IncomingMessage } from 'node:http';
+import type { ToolSpec } from '../src/core/tools.ts';
 
 interface AiConfig {
   baseUrl: string | null;
@@ -7,12 +8,6 @@ interface AiConfig {
   apiKey: string | null;
   configured: boolean;
   mock: boolean;
-}
-
-interface ToolSpec {
-  name: string;
-  description: string;
-  parameters: Record<string, unknown>;
 }
 
 const MAX_BODY = 4 * 1024 * 1024;

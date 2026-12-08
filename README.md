@@ -44,9 +44,13 @@ GPU パスは Chrome 157 以降（デスクトップ）で既定動作。非対�
 - `src/shell/` — Toolbar / StatusBar / EmptyState / 計測パネル / MarksPanel / StoryFrame（`data-theme` + `.dark` + `isolation:isolate` + マーク済み backdrop）
 - `src/agent/bridge.ts` — `createAgentView` の view 公開（debounce 800ms）・MCP リクエストのポーリング（500ms）・`createMarks` の描画と注釈の追加 / 削除 / resolved 切替
 - `src/plugins/` — プラグイン API（`types.ts` の `StorycanvasPlugin` / `PluginContext` / `PluginActions`、`registry.ts`、`builtin.tsx` の内蔵 6 プラグイン、`external/*.plugin.tsx` の自動収集）
-- `src/ai/` — AI パネル・OpenAI 互換クライアント・操作ツール定義（7 種）・モック応答・追加インスタンスの永続化
+- `src/ai/` — AI パネル（`panel.tsx`）・OpenAI 互換クライアント・追加インスタンスの永続化。ツール定義とチャットループは `src/core/` 側にある
+- `src/core/` — ツール定義とハンドラの単一ソース（`tools.ts` の 15 定義 + `mark` 別名）・共有チャットループ（`chat.ts`）・モック応答（`mock.ts`）。ブラウザ / MCP / CLI が同じ定義を読む
 - `vite/` — `storycanvasPlugin()`（baseline + agent + ai の合成）、`/__storycanvas/agent/*` と `/__storycanvas/ai/*` ミドルウェア、`.vrt` / `.agent` / `.marks` の永続化
-- `mcp/server.mjs` — stdio MCP サーバー（9 tools）
+- `mcp/server.mjs` — stdio MCP サーバー（`src/core` を読む薄いラッパー、16 specs）。`mcp/runtime.mjs` が Node 側アダプタ、`mcp/node-version.mjs` が Node 22.18 未満を弾く
+- `cli/storycanvas.mjs` — 同じコアを叩く CLI（`storycanvas` / `storycanvas-mcp` の bin 2 つ）
+- `claude-plugin/` — Claude Code プラグイン（`.claude-plugin/plugin.json` / `.mcp.json` / `commands/*.md` / 起動口）
+- `storycanvas/` — Qoder プラグイン（`.qoder-plugin/plugin.json` / `.mcp.json` / `skills/storycanvas/SKILL.md` / 起動口）。ディレクトリ名は manifest の `name` に揃えている
 - `src/measure/` — bench（rAF delta fps）・vrt（snapshot→diffImages）・hmr モニタ・レポート
 - `src/components/ui/` — shadcn/ui コピー6種（card / input / badge / alert / checkbox / skeleton）
 - `scripts/verify-kpi.mjs` — 実 Chrome 接続の KPI 検証スイート（puppeteer-core）
@@ -620,7 +624,7 @@ STORYCANVAS_AI_API_KEY=                            # localhost の base URL で�
 - 未設定（`configured: false`）のときはモック応答に落ちる。**キーが無くてもビルドと既存テストは通る**。パネルのチップは `mock` / `live: <model>` で切り替わる
 - ツールは 7 種: `center_cell` / `focus_cell` / `move_cell` / `add_instances` / `add_mark` / `set_filter` / `describe_canvas`。1 ターンで最大 2 ラウンドまでツール実行する
 - `PluginActions` に story 書き込みは無い。dev サーバーの `/__storycanvas/ai/*` は `status` と `chat` だけで、`POST /__storycanvas/ai/story` は 404
-- モック経路（`src/ai/mock.ts`）は同じ 7 ツールを決定的に選ぶ。「story を生成して」にはツールを呼ばず、生成しない旨を返す
+- モック経路（`src/core/mock.ts`）は同じ 7 ツールを決定的に選ぶ。「story を生成して」にはツールを呼ばず、生成しない旨を返す
 - `add_instances` の追加セルは `localStorage['storycanvas.ai.instances.v1']` に永続化。同一 (variantId, theme, width, locale) だと layout が 1 セルに畳むため、追加分は `variant#<specId>-<i>` の固有 variantId を持つ（件数はアクション側 1〜50、AI ツール経由 1〜10）
 
 ### 検証結果（2026-12-08・ego lite / ego-browser nodejs）
@@ -657,6 +661,64 @@ STORYCANVAS_AI_API_KEY=                            # localhost の base URL で�
 - **実 LLM との疎通は未検証**（資格情報が無いため）。検証はモック経路（`/status` が `{configured:false, mock:true}`）でのみ行った。実 API を叩くには `.env` に `STORYCANVAS_AI_BASE_URL` / `STORYCANVAS_AI_MODEL`（外部 API なら `STORYCANVAS_AI_API_KEY`）を設定して dev サーバーを再起動する。有料 API への呼び出しは行っていない
 - **実際の PR へのコメント投稿は未実施**。dryRun と、存在しない PR 番号での失敗経路（下書き返却）だけを検証した
 - 生成機能は実装していない（方針）。story を増やしたい場合は `src/stories/**/*.story.tsx` を手で書く
+
+## Phase 12（2026-12-08）: 1 コア + 5 経路
+
+AI 操作機能を MCP / CLI / Claude プラグイン / Qoder プラグイン / スキル の 5 経路から使えるようにした。方針は「1 つのコア + 5 つの梱包」で、ツールの名前・スキーマ・説明・ハンドラは `src/core/tools.ts` にだけある。
+
+### 共通コア
+
+- `src/core/tools.ts` — ツール定義 15 件（page scope 10 / server scope 5）+ `mark` 別名（`add_mark` のエイリアス）。`TOOLS` / `ALIASES` / `toolByName` / `aiToolSpecs()` / `mcpToolSpecs()` / `dispatch(name, args, env)` を公開する
+  - page scope（`view` / `find` / `capture` / `add_mark` / `center_cell` / `focus_cell` / `move_cell` / `add_instances` / `set_filter` / `describe_canvas`）は `PageCaps { ctx, agent? }` を受け、ブラウザ内の `PluginContext` で動く
+  - server scope（`marks` / `unmark` / `resolve` / `export` / `pr_comment`）は `ServerCaps`（HTTP + `requestPage` + `gh` spawn）を受け、dev サーバー側だけで動く
+- `src/core/chat.ts` — システムプロンプト・コンテキスト要約・2 ラウンドのツール実行ループ。ブラウザの AI パネルと CLI の `ai chat` が同じループを使う
+- `src/core/mock.ts` — 未設定時のモック応答（`src/ai/mock.ts` から移動）
+- 消した二重管理: `src/ai/tools.ts`（7 定義）、`src/ai/mock.ts`、`vite/ai.ts` のローカル `ToolSpec`、`mcp/server.mjs` の手書きスキーマ 9 件
+- 型は `import type` と `.ts` 拡張子付き import だけで書き、Node の型ストリッピングでそのまま読める（`engines: node >=22.18`、`tsconfig` に `allowImportingTsExtensions`）
+
+### 5 経路
+
+| 経路 | 実体 | コアの読み方 |
+|---|---|---|
+| MCP | `mcp/server.mjs`（`storycanvas-mcp`） | `tools/list` = `mcpToolSpecs()`、`tools/call` = `dispatch()`。`mcp/runtime.mjs` が Node 側 `ServerCaps` / `ToolEnv` を作る |
+| CLI | `cli/storycanvas.mjs`（`storycanvas`） | 同じ `dispatch()`。`view` / `find` / `capture` / `describe` / `mark` / `marks` / `unmark` / `resolve` / `export` / `pr_comment` / `ai chat` / `tools` / `call` |
+| Claude プラグイン | `claude-plugin/`（`.claude-plugin/plugin.json` / `.mcp.json` / `commands/*.md` 7 本 / `storycanvas-mcp.mjs`） | 起動口が `mcp/server.mjs` を import するだけ。ツール名は `mcp__plugin_storycanvas_storycanvas__<tool>` |
+| Qoder プラグイン | `storycanvas/`（`.qoder-plugin/plugin.json` / `.mcp.json` / `skills/storycanvas/SKILL.md` / `storycanvas-mcp.mjs`） | `.mcp.json` は `${QODER_NODE_RUNTIME}` で同梱 Node を指定。起動口は Claude 版と同一 |
+| スキル | `storycanvas/skills/storycanvas/SKILL.md` | CLI と MCP のどちらで叩くかの判断と安全ルールだけを書く。定義は持たない |
+
+接続先は `--base` > `STORYCANVAS_URL` > `http://localhost:5174`、リポジトリ場所は `STORYCANVAS_REPO_DIR` → 起動口の親ディレクトリ → cwd の順で解決する。両プラグインの起動口は「`mcp/server.mjs` を探して import する」だけで、ツール定義を一切持たない（梱包を単体でコピーしても壊れないよう、起動口だけは各自のディレクトリに置いてある）。
+
+### Phase 10 までからの挙動変更
+
+- `add_mark` は `text` の既定値（`AI レビュー`）を廃止した。空の注釈を作りたくなければ `text` を渡す
+- `mark` / `add_mark` は page scope になり、**タブが開いていないと保存されない**（Phase 10 まではサーバー側に先に保存していた）。id は生きている agent view で解決するため、古い id は「要素が見つかりません」という明確なエラーになる
+- MCP の `tools/list` は 9 → 16 specs（7 つの AI 操作ツールと `mark` 別名が増えた）。MCP サーバーの version は 0.3.0 → 0.4.0
+- `vite/agent.ts` の要求 kind に `tool` を追加し、`view` / `capture` の要求 kind は削除した（page scope ツールが `dispatch` 経由で同じことをするため）
+
+### 検証結果（2026-12-08）
+
+実出力は `../GPUStory-verify/phase12/`。dev サーバー（5174）とブラウザタブを接続した状態で実行した。共有ブラウザプロファイルに前回の編集ストア（`storycanvas.edits.v2`）が残っているとセルが画面外へ飛ぶため、検証では退避してから実行している。
+
+| 検証 | 結果 |
+|---|---|
+| 5 経路ハーネス（CLI / MCP / Claude 起動口 / Qoder 起動口 / 起動口の解決） | 31 項目すべて true、`bad 0` |
+| コア定義の一致 | CLI `tools`・MCP `tools/list`・Claude 起動口・Qoder 起動口が `mcpToolSpecs()`（16 件）と name / description / schema / 順序まで一致。`aiToolSpecs()` は 7 件 |
+| 起動口の解決 | `cwd=/tmp`・`STORYCANVAS_REPO_DIR` 空でも、無効値（`/tmp`）でも 16 ツール |
+| CLI 実測 | `view` 33 要素、`view --rect` 21 要素、`describe` = `instances=8 bounds=800x1312`、`capture view --scale 0.25` = 200x328 PNG（60424 bytes）、`find` 4 hits（全体表示は 497 件中 5 hits）、`mark` → `marks` → `resolve` → 再オープン → `export` → `unmark` がページ・サーバー・ファイルで一致、`pr_comment --dry-run` は `ozekimasaki/GPUStory#1` と URL 解析 `ozekimasaki/GPUStory#999998` で投稿なし |
+| AI チャット（モック経路） | `configured=false / mock=true`。`describe_canvas` を呼び、story 生成要求はツール呼び出しなし、`右に 120 動かして` で dx=120 / dy=0 / 選択維持 |
+| CLI エラー経路 | 未知ツール `未知のツール: nope`（exit 1）、存在しない id の capture `要素 no-such-id が見つかりません`（exit 1）、引数不足は usage（exit 1） |
+| MCP 回帰（`scripts/verify-agent-mcp.mjs` の出力先だけ差し替え） | 9 項目すべて true。`view` 1349 要素・更新 48 ms、`capture` 2740x1860 PNG、注釈の追加・再読込復元・削除 |
+| ブラウザ AI 回帰（Phase 11 ハーネス流用） | `bad 0`、`resolvedEverywhere` は page / server / file すべて true、story 書き込み API は POST 404 |
+| GPU / DOM 回帰 | それぞれ `bad 0` |
+| `claude plugin validate --json --strict` | success、blocking 0。残るのは `ICON_MISSING`（warning）のみ |
+| Qoder プラグイン静的チェック | problems 0 / deviations 0（ディレクトリ名 `storycanvas` = manifest の `name`） |
+| `tsc --noEmit` / `vite build` / `npm pack --dry-run` | すべて exit 0。pack は 114 ファイル（`storycanvas/` 5 ファイルを含む） |
+
+未検証のもの:
+
+- 実際の Claude Code / Qoder でのプラグイン読み込み、MCP サーバーの起動、スキルの発火
+- marketplace 経由の導入（`claude plugin validate` は install 行の追加を勧めるが、marketplace は未作成）
+- `pr_comment` の実投稿（dry-run のみ）
 
 ## 既知の制約
 

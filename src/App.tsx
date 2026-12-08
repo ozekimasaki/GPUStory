@@ -344,6 +344,7 @@ export function App() {
       canvas: c,
       bounds: () => agentCtxRef.current.bounds,
       nameOf: (el) => agentCtxRef.current.nameOf(el),
+      ctx: () => ctxRef.current,
       onStatus: setAgentStatus,
       onMarks: setMarks,
     });

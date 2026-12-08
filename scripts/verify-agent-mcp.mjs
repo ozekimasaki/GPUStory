@@ -2,6 +2,7 @@ import puppeteer from 'puppeteer-core';
 import fs from 'node:fs/promises';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { mcpToolSpecs } from '../src/core/index.ts';
 
 const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const OUT = '/Users/hypersthene/lab/GPUStory-verify/';
@@ -39,6 +40,11 @@ const call = async (name, args = {}) => {
 
 const tools = await client.listTools();
 out.tools = tools.tools.map((t) => t.name);
+const coreSpecs = mcpToolSpecs();
+out.coreTools = coreSpecs.map((t) => t.name);
+out.toolSchemasMatch =
+  tools.tools.length === coreSpecs.length &&
+  tools.tools.every((t, i) => t.name === coreSpecs[i].name && t.description === coreSpecs[i].description && JSON.stringify(t.inputSchema) === JSON.stringify(coreSpecs[i].parameters));
 console.log('tools', out.tools.join(','));
 
 const v = await call('view');
@@ -61,6 +67,8 @@ await fs.writeFile(PHASE3 + 'w6-capture.png', png);
 console.log('capture', JSON.stringify(out.capture));
 
 const targetId = f.hits[0]?.id;
+const marksBefore = await page.evaluate(() => window.__scMarks.count());
+const fileBefore = JSON.parse(await fs.readFile(`${import.meta.dirname}/../.marks/marks.json`, 'utf8')).length;
 const markRes = await call('mark', { kind: 'pin', target: targetId, text: 'agent pin' });
 if (markRes.isError) {
   out.markError = markRes.content[0].text;
@@ -72,8 +80,9 @@ await sleep(600);
 out.marksAfterAdd = await page.evaluate(() => window.__scMarks.count());
 const saved = JSON.parse(await fs.readFile(`${import.meta.dirname}/../.marks/marks.json`, 'utf8'));
 out.marksFile = saved.length;
+out.marksDelta = { page: out.marksAfterAdd - marksBefore, file: out.marksFile - fileBefore };
 await page.screenshot({ path: PHASE3 + 'w5-mark-pin.png' });
-console.log('mark', out.markId, 'page', out.marksAfterAdd, 'file', out.marksFile);
+console.log('mark', out.markId, 'page', out.marksAfterAdd, 'file', out.marksFile, 'delta', JSON.stringify(out.marksDelta));
 
 // W7: 実ユーザー入力（検索タイプ）で layout が変化 → 3s 以内に view が更新される
 const before = out.view.view.length;
@@ -100,14 +109,14 @@ const ex = (await call('export')).content[0].text;
 out.exportText = ex;
 
 out.ok = {
-  tools7: out.tools.length === 7,
+  toolsMatchCore: out.toolSchemasMatch,
   viewRich: out.elementCount >= 100,
   fresh: out.viewFreshMs < 5000,
   findWorks: f.hits.length > 0,
   capturePng: out.capture.magic.startsWith('89504e47') && out.capture.width > 100,
-  marksAdded: out.marksAfterAdd === 1 && out.marksFile === 1,
-  restored: out.marksAfterReload === 1,
-  unmarked: out.marksAfterUnmark === 0,
+  marksAdded: out.marksDelta.page === 1 && out.marksDelta.file === 1,
+  restored: out.marksAfterReload === out.marksAfterAdd,
+  unmarked: out.marksAfterUnmark === out.marksAfterAdd - 1,
   viewUpdated: v2.updatedAt > out.view.updatedAt || v2.view.length !== before,
 };
 await fs.writeFile(PHASE3 + 'mcp-run.json', JSON.stringify(out, null, 2));

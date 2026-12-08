@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "storycanvas": {
+      "command": "${QODER_NODE_RUNTIME}",
+      "args": ["${QODER_PLUGIN_ROOT}/storycanvas-mcp.mjs"],
+      "env_vars": ["STORYCANVAS_URL", "STORYCANVAS_REPO_DIR"]
+    }
+  }
+}

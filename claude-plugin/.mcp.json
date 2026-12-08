@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "storycanvas": {
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/storycanvas-mcp.mjs"]
+    }
+  }
+}

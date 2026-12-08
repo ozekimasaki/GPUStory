@@ -1,5 +1,8 @@
 import { createAgentView, createMarks, toBlob } from '../canvas/adapter';
 import type { AgentElement, GpuCanvas, Marks, Point, Rect } from '../canvas/adapter';
+import { dispatch } from '../core/index.ts';
+import type { AgentCaps } from '../core/index.ts';
+import type { PluginContext } from '../plugins/types';
 import type { AgentRequest, AgentResult, AgentViewPayload, MarkRecord } from '../../vite/agent';
 import type { MarkInput } from '../plugins/types';
 
@@ -7,6 +10,7 @@ export interface AgentBridgeOptions {
   canvas: GpuCanvas;
   bounds: () => Rect;
   nameOf: (el: Element) => string | null;
+  ctx: () => PluginContext | null;
   onStatus?: (status: { ageMs: number; marks: number }) => void;
   onMarks?: (marks: MarkRecord[]) => void;
   base?: string;
@@ -207,16 +211,22 @@ export function startAgentBridge(opts: AgentBridgeOptions): AgentBridge {
     return btoa(bin);
   };
 
+  const agentCaps = (): AgentCaps => ({
+    view: buildPayload,
+    element: (id) => view.element(id),
+    capture: async (target, scale) => {
+      const img = await view.capture(target === 'view' ? bounds() : target, { scale });
+      return { pngBase64: await imageToPng(img), width: img.width, height: img.height };
+    },
+  });
+
   const exec = async (req: AgentRequest): Promise<AgentResult> => {
     try {
-      if (req.kind === 'view') {
-        publishNow();
-        return { id: req.id, ok: true, count: lastPayload?.view.length ?? 0 };
-      }
-      if (req.kind === 'capture') {
-        const target = req.target === 'view' ? bounds() : req.target;
-        const img = await view.capture(target, { scale: req.scale ?? 1 });
-        return { id: req.id, ok: true, pngBase64: await imageToPng(img), width: img.width, height: img.height };
+      if (req.kind === 'tool') {
+        const ctx = opts.ctx();
+        if (!ctx) return { id: req.id, ok: false, error: 'page not ready' };
+        const result = await dispatch(req.name, req.arguments ?? {}, { page: { ctx, agent: agentCaps() } });
+        return { id: req.id, ok: result.ok, result };
       }
       if (req.kind === 'mark:add') {
         return { id: req.id, ok: applyRecord(req.mark), count: records.size };

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Send, X } from 'lucide-react';
 import type { PluginContext } from '../plugins/types';
-import { runAiTurn, type AiLogEntry } from './chat';
+import type { AiLogEntry } from '../core/index.ts';
+import { runAiTurn } from './chat';
 import { fetchAiStatus, type AiStatus } from './client';
 
 const EXAMPLES = ['このセルを中央に', '右に 120 動かして', 'ダークテーマで 3 増やして', '注釈を付けて', 'フィルタを解除して'];

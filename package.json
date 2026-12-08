@@ -3,14 +3,21 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
   "bin": {
+    "storycanvas": "cli/storycanvas.mjs",
     "storycanvas-mcp": "mcp/server.mjs"
   },
   "files": [
     "dist",
     "vite",
     "mcp",
-    "src"
+    "cli",
+    "src",
+    "claude-plugin",
+    "storycanvas"
   ],
   "scripts": {
     "dev": "vite --port 5174 --strictPort",

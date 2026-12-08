@@ -1,4 +1,4 @@
-import type { ChatMessage, ChatResult, ToolCall } from './client';
+import type { ChatMessage, ChatResult, ToolCall } from './chat.ts';
 
 let seq = 0;
 
