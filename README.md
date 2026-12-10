@@ -92,7 +92,7 @@ EOF
   - AI 操作: `/__storycanvas/ai/status` が `{configured:false, mock:true}` のときモック経路で操作ツールが実行される（「このセルを中央に」「右に 120 動かして」「このセルにフォーカスして」「ダークテーマで 3 増やして」「注釈「…」を付けて」「〜を検索して」「タグ … でフィルタして」「フィルタを解除して」「現在の状態は？」）。「story を生成して」はツールを呼ばず案内だけを返す
 - コンソール error・例外・HTTP 4xx は CDP（`Runtime.consoleAPICalled` / `Runtime.exceptionThrown` / `Network.responseReceived`）で収集し 0 件を確認
 
-検証スクリプトは同じ ego lite 機構を共通ドライバ（`scripts/lib/ego-driver.mjs`）で包み、`scripts/run-ego.mjs` から実行する。Chrome / puppeteer は起動しない。
+検証スクリプトは同じ ego lite 機構を共通ドライバ（`scripts/lib/ego-driver.mjs`）で包み、`scripts/run-ego.mjs` から実行する。Chrome / puppeteer は起動しない。`puppeteer-core` は devDependencies から削除し、puppeteer 前提だった `verify-kpi2` / `verify-kpi3` / `verify-phase2` / `verify-vrt-parallel` は `verify-kpi.mjs` に統合して削除した。`scripts/` に残る puppeteer の記述は「使用しない」旨のコメントと履歴のみ。
 
 ```sh
 npm run verify:kpi      # = node scripts/run-ego.mjs scripts/verify-kpi.mjs
@@ -137,6 +137,8 @@ npm run verify:export-ui
 | baseline HTTP roundtrip | POST 200 / list 一致 / GET 200 image/png / DELETE 200 / 消滅 | 合格 |
 | CSF / locale / drill / MCP / LOD | 40 インスタンス / 16 セル・44 件 / depth 2→0 / 9 フラグ true / placeholder 332・CPU 10.2% | 合格 |
 | Export（10 形式 + UI） | 実パーサ込み 10/10、UI でも 10 形式・既定 React・全形式生成・エラー 0 | 合格 |
+
+同日の再実行では、ホスト負荷が高い状態（load average 5.4–7.0、WindowServer が CPU の約 60%）で VRT 中央値 11.5 s・DOM 中央値 59.8 fps となり、VRT/DOM の 2 ゲートだけが閾値外になった。stress 3000 の途中で ego の TaskSpace が消失して中断した例もある。コードは変えていないため、KPI は負荷の低い状態で実行し、判定は同一セッション内の複数回の中央値で行う。
 
 ## 実測値（2026-12-04・履歴）
 
@@ -770,6 +772,17 @@ AI 操作機能を MCP / CLI / Claude プラグイン / Qoder プラグイン / 
 ## コンポーネントとして保存（10 形式・2026-12-10）
 
 Toolbar「Export」（7 つ目の内蔵プラグイン `src/shell/ExportPanel.tsx`）で、保存するストーリーと形式を選び、表示中のコンポーネントを他フレームワークのコードとして生成する。生成物はパネルにファイルタブ・プレビューとして表示され、コピー / 1 ファイルのダウンロード / すべて保存ができる。既定は React (CSF)。
+
+### 使い方
+
+1. `npm run dev` を起動し、ブラウザで `http://localhost:5174/` を開く
+2. Toolbar の「Export」を押して「コンポーネントとして保存」パネルを開く
+3. 「保存するストーリー」で対象を選ぶ（既定はキャンバスに表示中のストーリーの先頭）
+4. 「保存形式」で 10 形式から選ぶ（既定は React (CSF)）
+5. 「生成」を押す。ファイルタブとプレビューに生成結果が出る
+6. ファイルタブを切り替えて内容を確認し、「表示中の内容をコピー」または「表示中の内容を保存」で取り出す。「生成したファイルをすべて保存」で全ファイルを一括ダウンロードする
+
+ダウンロードはブラウザの保存先（通常は Downloads）に落ちる。サーバーや story ファイルは変更されない。
 
 | # | 形式（UI 表示順） | 拡張子 | 検証 |
 |---|---|---|---|
