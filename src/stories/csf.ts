@@ -34,6 +34,7 @@ interface CsfStoryObject {
 interface CsfMetaObject extends CsfStoryObject {
   title?: string;
   component?: ComponentType<any>;
+  description?: string;
   includeStories?: string[] | RegExp;
   excludeStories?: string[] | RegExp;
 }
@@ -125,6 +126,15 @@ export function csfToMeta(exported: Record<string, unknown>, path: string): Stor
 
   if (variants.length === 0) return null;
 
+  const docsDescription = (meta.parameters as { docs?: { description?: { component?: unknown } } } | undefined)?.docs
+    ?.description?.component;
+  const description =
+    typeof meta.description === 'string'
+      ? meta.description
+      : typeof docsDescription === 'string'
+        ? docsDescription
+        : undefined;
+
   return {
     id: `csf/${slug(title)}`,
     title,
@@ -137,6 +147,8 @@ export function csfToMeta(exported: Record<string, unknown>, path: string): Stor
     themes: metaParams.themes,
     locales: metaParams.locales,
     backdrop: metaParams.backdrop,
+    description,
+    sourcePath: path,
   };
 }
 

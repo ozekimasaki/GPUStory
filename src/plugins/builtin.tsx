@@ -1,6 +1,7 @@
-import { Film, Gauge, GitCompare, MessageSquarePlus, ScanSearch, Sparkles } from 'lucide-react';
+import { Film, FileDown, Gauge, GitCompare, MessageSquarePlus, ScanSearch, Sparkles } from 'lucide-react';
 import { AiPanel } from '../ai/panel';
 import { BenchPanel } from '../shell/BenchPanel';
+import { ExportPanel } from '../shell/ExportPanel';
 import { FilmstripPanel } from '../shell/FilmstripPanel';
 import { InspectorPanel } from '../shell/InspectorPanel';
 import { MarksPanel } from '../shell/MarksPanel';
@@ -101,5 +102,13 @@ export const builtinPlugins: StorycanvasPlugin[] = [
     placement: 'right',
     order: 60,
     render: (ctx) => <AiPanel ctx={ctx} onClose={() => ctx.actions.closePanel('ai')} />,
+  },
+  {
+    id: 'export',
+    title: 'Export',
+    icon: FileDown,
+    placement: 'right',
+    order: 70,
+    render: (ctx) => <ExportPanel instances={ctx.layout.instances} onClose={() => ctx.actions.closePanel('export')} />,
   },
 ];

@@ -27,7 +27,8 @@ export const globSource = {
   collect(): StoryMeta[] {
     const out: StoryMeta[] = [];
     for (const [path, mod] of Object.entries(modules)) {
-      if (isStoryMeta(mod?.meta)) out.push(mod.meta);
+      const meta = mod?.meta;
+      if (isStoryMeta(meta)) out.push({ ...meta, sourcePath: meta.sourcePath ?? path });
       else console.warn(`[storycanvas] skip invalid story module: ${path}`);
     }
     return out.sort((a, b) => a.id.localeCompare(b.id));

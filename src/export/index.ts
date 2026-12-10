@@ -1,0 +1,76 @@
+import { angularAdapter } from './adapters/angular';
+import { astroAdapter } from './adapters/astro';
+import { contractAdapter } from './adapters/contract';
+import { htmlAdapter } from './adapters/html';
+import { litAdapter } from './adapters/lit';
+import { reactAdapter } from './adapters/react';
+import { reactNativeAdapter } from './adapters/react-native';
+import { solidAdapter } from './adapters/solid';
+import { svelteAdapter } from './adapters/svelte';
+import { vueAdapter } from './adapters/vue';
+import { getExportAdapter, listExportAdapters, registerExportAdapter } from './registry';
+import type { ExportAdapter, ExportDependency, ExportFile, ExportModel } from './types';
+
+export type { JsonValue, ExportAdapter, ExportDependency, ExportFile, ExportModel, ExportNode, ExportPropSpec, ExportPropType, ExportVariant } from './types';
+export { getExportAdapter, listExportAdapters, registerExportAdapter, unregisterExportAdapter } from './registry';
+export { buildExportModel, collectDomInstances, CAPTURE_PROPS } from './capture';
+export type { BuildOptions, ExportInstanceLike } from './capture';
+
+/** 登録順 = UI の並び順。先頭が既定。 */
+const BUILTIN_ADAPTERS: ExportAdapter[] = [
+  reactAdapter,
+  vueAdapter,
+  svelteAdapter,
+  astroAdapter,
+  htmlAdapter,
+  contractAdapter,
+  reactNativeAdapter,
+  litAdapter,
+  solidAdapter,
+  angularAdapter,
+];
+
+for (const adapter of BUILTIN_ADAPTERS) registerExportAdapter(adapter);
+
+export const DEFAULT_EXPORT_FORMAT = 'react';
+
+export function generateExport(model: ExportModel, formatId: string): ExportFile[] {
+  const adapter = getExportAdapter(formatId);
+  if (!adapter) throw new Error(`未登録のエクスポート形式: ${formatId}`);
+  return adapter.files(model);
+}
+
+export interface ExportFormatInfo {
+  id: string;
+  label: string;
+  extension: string;
+  language: string;
+  validator: string;
+  dependencies: ExportDependency[];
+}
+
+export function listExportFormats(): ExportFormatInfo[] {
+  return listExportAdapters().map((a) => ({
+    id: a.id,
+    label: a.label,
+    extension: a.extension,
+    language: a.language,
+    validator: a.validator.label,
+    dependencies: a.dependencies,
+  }));
+}
+
+export interface StoryCanvasExportHook {
+  formats(): ExportFormatInfo[];
+  generate(model: ExportModel, formatId: string): ExportFile[];
+}
+
+declare global {
+  interface Window {
+    __scExport?: StoryCanvasExportHook;
+  }
+}
+
+if (typeof window !== 'undefined') {
+  window.__scExport = { formats: listExportFormats, generate: generateExport };
+}

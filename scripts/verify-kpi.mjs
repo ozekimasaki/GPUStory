@@ -1,105 +1,229 @@
-import puppeteer from 'puppeteer-core';
+// KPI / 回帰の総合検証（ego lite）。旧 verify-kpi / verify-kpi2 / verify-kpi3 /
+// verify-phase2 / verify-vrt-parallel の検証項目を 1 本にまとめたもの。
+// VRT 100 x3 / DOM 300 x3 / stress 1000・3000 / HMR / mixed 1000 / idle /
+// idle CPU / filmstrip / baseline HTTP を計測する。
 import fs from 'node:fs/promises';
+import { appendFileSync, writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import {
+  BASE,
+  OUT,
+  openSpace,
+  finish,
+  gotoReady,
+  sleep,
+  median,
+  idleCpu,
+  cellElementPoint,
+} from './lib/ego-driver.mjs';
 
-const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-const OUT = '/Users/hypersthene/lab/GPUStory-verify/';
-const BASE = 'http://localhost:5174/';
+const DIR = OUT;
 
-const browser = await puppeteer.launch({
-  executablePath: CHROME,
-  headless: false,
-  userDataDir: OUT + 'chrome-profile',
-  protocolTimeout: 300000,
-  args: ['--window-size=1600,900', '--force-device-scale-factor=1', '--no-first-run', '--no-default-browser-check'],
-});
-const page = await browser.newPage();
-await page.setViewport({ width: 1600, height: 900, deviceScaleFactor: 1 });
+export async function run(ego) {
+  const PROG = `${OUT}kpi-progress.log`;
+  const log = (...args) => {
+    const s = args.join(' ');
+    appendFileSync(PROG, `${new Date().toISOString().slice(11, 19)} ${s}\n`);
+    process.stdout.write(`${s}\n`);
+  };
+  writeFileSync(PROG, '');
+  log('kpi start');
+  await fs.mkdir(DIR, { recursive: true });
+  const { task, page } = await openSpace(ego);
+  const results = { at: new Date().toISOString(), env: null, viewport: null, vrt: [], dom: [], stress1000: [], stress3000: [] };
+  const storyPath = fileURLToPath(new URL('../src/stories/glisse/button.story.tsx', import.meta.url));
+  let storyOriginal = null;
+  try {
+    results.viewport = await page.evaluate(() => ({ w: innerWidth, h: innerHeight, dpr: devicePixelRatio }));
+    results.env = await page.evaluate(() => navigator.userAgent);
 
-async function collect(url, key, timeout = 240000) {
-  await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 });
-  await page.waitForFunction(`window.${key}`, { timeout, polling: 500 });
-  return page.evaluate(`window.${key}`);
+    // VRT 100（3 回）
+    for (let i = 0; i < 3; i++) {
+      await gotoReady(page, `${BASE}?mode=gpu&vrt=100&force=1`, { settle: 3000 });
+      await page.waitForFunction('window.storycanvasVrt', undefined, { timeout: 120000 });
+      const r = await page.evaluate(() => window.storycanvasVrt);
+      results.vrt.push({
+        totalMs: r.totalMs,
+        baselineMs: r.baselineMs,
+        settleMs: r.settleMs,
+        afterMs: r.afterMs,
+        diffMs: r.diffMs,
+        changed: r.changedCount,
+        samples: r.samples?.length,
+      });
+      log('vrt', i + 1, r.totalMs);
+      await sleep(4000);
+    }
+    await page.screenshot({ path: `${DIR}kpi-vrt-panel.png` });
+
+    // DOM 300（3 回）
+    for (let i = 0; i < 3; i++) {
+      await gotoReady(page, `${BASE}?mode=dom&n=300&bench=1`, { settle: 3000 });
+      await page.waitForFunction('window.storycanvasBench', undefined, { timeout: 180000 });
+      const r = await page.evaluate(() => window.storycanvasBench);
+      results.dom.push({ avgFps: r.avgFps, p95Ms: r.p95Ms, jank: r.jankPercent, mountMs: r.mountMs });
+      log('dom', i + 1, r.avgFps, r.p95Ms);
+      await sleep(4000);
+    }
+
+    // stress 1000 / 3000
+    for (const n of [1000, 3000]) {
+      const rows = n === 1000 ? results.stress1000 : results.stress3000;
+      for (let i = 0; i < 3; i++) {
+        await gotoReady(page, `${BASE}?mode=gpu&n=${n}&tags=stress&bench=1`, { settle: 3000 });
+        await page.waitForFunction('window.storycanvasBench', undefined, { timeout: 180000 });
+        const r = await page.evaluate(() => window.storycanvasBench);
+        rows.push({ avgFps: r.avgFps, p95Ms: r.p95Ms, jank: r.jankPercent, mountMs: r.mountMs, settleMs: r.settleMs, nodes: r.nodes });
+        log(`stress${n}`, i + 1, r.avgFps, r.p95Ms, r.jankPercent, r.mountMs, r.settleMs);
+        await sleep(3000);
+      }
+      await page.screenshot({ path: `${DIR}kpi-${n}-stress.png` });
+    }
+
+    // DOM VRT 20（旧 verify-kpi の項目）
+    await gotoReady(page, `${BASE}?mode=dom&vrt=20`, { settle: 1000 });
+    await page.waitForFunction('window.storycanvasVrt', undefined, { timeout: 120000 });
+    const vrtDom = await page.evaluate(() => window.storycanvasVrt);
+    results.vrtDom20 = { totalMs: vrtDom.totalMs, changedCount: vrtDom.changedCount, mode: vrtDom.mode };
+    log('vrtDom20', vrtDom.totalMs, vrtDom.mode);
+
+    // filmstrip（実ポインタ入力で glisse のハンドラを動かす）
+    await gotoReady(page, `${BASE}?mode=gpu&force=1`, { settle: 1000 });
+    const key = 'glisse/switch/on/light/375/ja';
+    await page.evaluate((k) => {
+      const c = window.__scCanvas;
+      const inst = window.__scLayout.instances.find((i) => i.key === k);
+      if (!inst) return;
+      const vw = c.surface.clientWidth;
+      const vh = c.surface.clientHeight;
+      c.setCamera({ x: inst.rect.x + inst.rect.width / 2 - vw / 2, y: inst.rect.y + inst.rect.height / 2 - vh / 2, zoom: 1 });
+    }, key);
+    await sleep(600);
+    const heapBefore = await page.evaluate(() => Math.round(performance.memory.usedJSHeapSize / 1048576));
+    await page.evaluate((k) => window.__scFilmstrip.start(k), key);
+    await sleep(1200);
+    const pt = await cellElementPoint(page, key, 'button');
+    for (let i = 0; i < 6; i++) {
+      await page.mouse.click(pt.x, pt.y, { label: 'toggle switch while recording' });
+      await sleep(800);
+    }
+    const frames = await page.evaluate(() => window.__scFilmstrip.frames());
+    const heapDuring = await page.evaluate(() => Math.round(performance.memory.usedJSHeapSize / 1048576));
+    await page.evaluate(() => window.__scFilmstrip.stop());
+    await sleep(1500);
+    const heapAfter = await page.evaluate(() => Math.round(performance.memory.usedJSHeapSize / 1048576));
+    results.filmstrip = { frames, heapBefore, heapDuring, heapAfter };
+    log('filmstrip', JSON.stringify(results.filmstrip));
+
+    // mixed 1000（glisse 192 + stress）
+    results.mixed1000 = { responsive: false };
+    try {
+      await gotoReady(page, `${BASE}?mode=gpu&n=1000`, { mountTimeout: 90000, settle: 5000 });
+      const s1 = await page.evaluate(() => window.__scCanvas.getStats());
+      await sleep(3000);
+      const s2 = await page.evaluate(() => window.__scCanvas.getStats());
+      results.mixed1000 = { responsive: true, nodes: s2.nodes, pending: s2.pending, framesDelta: s2.frames - s1.frames, lod: await page.evaluate(() => window.__scLod) };
+    } catch (e) {
+      results.mixed1000 = { responsive: false, error: String(e).slice(0, 160) };
+    }
+    log('mixed1000', JSON.stringify(results.mixed1000));
+
+    // idle（既定データセット 264 インスタンス）+ idle CPU 10s
+    await gotoReady(page, `${BASE}?mode=gpu`, { settle: 4000 });
+    results.idle = await page.evaluate(() => ({
+      stats: window.__scCanvas.getStats(),
+      heapMB: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : null,
+    }));
+    results.idleCpu = { ...(await idleCpu(page, 10000)), lod: await page.evaluate(() => window.__scLod) };
+    await page.screenshot({ path: `${DIR}phase2-idle-overview.png` });
+    log('idle', JSON.stringify(results.idle.stats), 'cpu', results.idleCpu.pct);
+
+    // baseline HTTP roundtrip（サーバー永続化）
+    const meta = {
+      id: 'verify-roundtrip__t1',
+      key: 'glisse/button/glass/light/375',
+      storyId: 'glisse/button',
+      variantId: 'glass',
+      label: 't1',
+      theme: 'light',
+      width: 375,
+      mutation: 0,
+      scale: 1,
+      pxWidth: 4,
+      pxHeight: 4,
+      createdAt: new Date().toISOString(),
+    };
+    const pngBase64 =
+      'iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAAFUlEQVR42mP8z8BQz0AEYBxVSF+FAP5FDvcfRYWgAAAAAElFTkSuQmCC';
+    const post = await fetch(`${BASE}__storycanvas/baselines/`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ meta, pngBase64 }),
+    });
+    const list = await (await fetch(`${BASE}__storycanvas/baselines/`)).json();
+    const get = await fetch(`${BASE}__storycanvas/baselines/verify-roundtrip__t1`);
+    const del = await fetch(`${BASE}__storycanvas/baselines/verify-roundtrip__t1`, { method: 'DELETE' });
+    const list2 = await (await fetch(`${BASE}__storycanvas/baselines/`)).json();
+    results.baselineHttp = {
+      post: post.status,
+      listed: list.baselines.some((b) => b.id === meta.id),
+      get: get.status,
+      getType: get.headers.get('content-type'),
+      del: del.status,
+      removed: !list2.baselines.some((b) => b.id === meta.id),
+    };
+    log('baselineHttp', JSON.stringify(results.baselineHttp));
+
+    // HMR（最後に行う。失敗しても元ファイルへ戻す）
+    await gotoReady(page, `${BASE}?mode=gpu`, { settle: 2500 });
+    const bootBefore = await page.evaluate(() => window.__scBootId);
+    storyOriginal = await fs.readFile(storyPath, 'utf8');
+    results.hmr = { sameBoot: false, hmrMs: null };
+    try {
+      const t0 = Date.now();
+      await fs.writeFile(storyPath, storyOriginal.replace("label: 'Glass'", "label: 'GlassHmr'"));
+      await page.waitForFunction(
+        () => [...document.querySelectorAll('.sc-frame-label')].some((e) => e.textContent === 'Button · GlassHmr · light · 375 · ja'),
+        undefined,
+        { timeout: 30000 },
+      );
+      results.hmr.hmrMs = Date.now() - t0;
+      const hmr = await page.evaluate(() => ({ bootId: window.__scBootId, log: window.__scHmrLog, nodes: window.__scCanvas.getStats().nodes }));
+      results.hmr.sameBoot = bootBefore === hmr.bootId;
+      results.hmr.nodes = hmr.nodes;
+      results.hmr.log = hmr.log?.slice(-8);
+    } finally {
+      await fs.writeFile(storyPath, storyOriginal);
+      await page
+        .waitForFunction(
+          () => [...document.querySelectorAll('.sc-frame-label')].some((e) => e.textContent === 'Button · Glass · light · 375 · ja'),
+          undefined,
+          { timeout: 30000 },
+        )
+        .catch(() => {});
+      storyOriginal = null;
+    }
+    log('hmr', results.hmr.sameBoot, results.hmr.hmrMs, results.hmr.nodes);
+
+    results.medians = {
+      vrtTotalMs: median(results.vrt.map((r) => r.totalMs)),
+      domAvgFps: median(results.dom.map((r) => r.avgFps)),
+    };
+    results.gates = {
+      vrt10s: results.medians.vrtTotalMs < 10000,
+      dom60fps: results.medians.domAvgFps >= 60,
+      filmstripFrames: frames >= 2,
+      filmstripHeapDelta: heapDuring - heapBefore < 20,
+      baselineRoundtrip: results.baselineHttp.post === 200 && results.baselineHttp.listed && results.baselineHttp.get === 200 && results.baselineHttp.del === 200 && results.baselineHttp.removed,
+      hmrSameBoot: results.hmr.sameBoot,
+    };
+    log('GATES', JSON.stringify(results.gates));
+    await fs.writeFile(`${DIR}kpi-verify.json`, JSON.stringify(results, null, 2));
+    return { ok: Object.values(results.gates).every(Boolean) };
+  } finally {
+    if (storyOriginal !== null) {
+      await fs.writeFile(storyPath, storyOriginal).catch(() => {});
+    }
+    await finish(task);
+  }
 }
-
-const results = { env: await page.evaluate(() => navigator.userAgent), bench1000stress: [], bench3000stress: [] };
-
-for (let i = 0; i < 3; i++) {
-  const r = await collect(BASE + '?mode=gpu&n=1000&tags=stress&bench=1', 'storycanvasBench');
-  results.bench1000stress.push(r);
-  console.log('stress1000', i + 1, r.avgFps, r.p95Ms, r.jankPercent, r.mountMs, r.settleMs);
-}
-await page.screenshot({ path: OUT + 'kpi-1000-stress.png' });
-
-for (let i = 0; i < 3; i++) {
-  const r = await collect(BASE + '?mode=gpu&n=3000&tags=stress&bench=1', 'storycanvasBench');
-  results.bench3000stress.push(r);
-  console.log('stress3000', i + 1, r.avgFps, r.p95Ms, r.jankPercent, r.mountMs, r.settleMs);
-}
-await page.screenshot({ path: OUT + 'kpi-3000-stress.png' });
-
-results.vrt100 = await collect(BASE + '?mode=gpu&vrt=100', 'storycanvasVrt');
-console.log('vrt100', results.vrt100.totalMs, results.vrt100.changedCount, results.vrt100.mode);
-await page.screenshot({ path: OUT + 'kpi-vrt-panel.png' });
-
-results.benchDom300 = await collect(BASE + '?mode=dom&n=300&bench=1', 'storycanvasBench');
-console.log('dom300', results.benchDom300.avgFps, results.benchDom300.p95Ms, results.benchDom300.nodes);
-
-results.vrtDom20 = await collect(BASE + '?mode=dom&vrt=20', 'storycanvasVrt');
-console.log('vrtDom20', results.vrtDom20.totalMs, results.vrtDom20.mode);
-
-// HMR in real Chrome at default dataset (264 instances)
-await page.goto(BASE + '?mode=gpu', { waitUntil: 'domcontentloaded', timeout: 60000 });
-await page.waitForFunction('typeof window.__scMountMs === "number"', { timeout: 120000, polling: 500 });
-await page.waitForFunction('window.__scCanvas.getStats().pending === 0', { timeout: 60000, polling: 500 });
-const bootBefore = await page.evaluate(() => window.__scBootId);
-const storyPath = new URL('../src/stories/glisse/button.story.tsx', import.meta.url).pathname;
-const original = await fs.readFile(storyPath, 'utf8');
-const t0 = Date.now();
-await fs.writeFile(storyPath, original.replace("label: 'Glass'", "label: 'GlassHmr'"));
-await page.waitForFunction(
-  () => [...document.querySelectorAll('.sc-frame-label')].some((e) => e.textContent === 'Button · GlassHmr · light · 375'),
-  { timeout: 30000, polling: 100 },
-);
-const hmrMs = Date.now() - t0;
-const hmr = await page.evaluate(() => ({ bootId: window.__scBootId, log: window.__scHmrLog, nodes: window.__scCanvas.getStats().nodes }));
-await fs.writeFile(storyPath, original);
-await page.waitForFunction(
-  () => [...document.querySelectorAll('.sc-frame-label')].some((e) => e.textContent === 'Button · Glass · light · 375'),
-  { timeout: 30000, polling: 100 },
-);
-results.hmr = { bootBefore, bootAfter: hmr.bootId, sameBoot: bootBefore === hmr.bootId, hmrMs, nodes: hmr.nodes, log: hmr.log.slice(-8) };
-console.log('hmr', results.hmr.sameBoot, results.hmr.hmrMs, results.hmr.nodes);
-
-// mixed-scale probe: does GPU path stay responsive at n=1000 with glisse present?
-results.mixed1000 = { responsive: false };
-try {
-  await page.goto(BASE + '?mode=gpu&n=1000', { waitUntil: 'domcontentloaded', timeout: 60000 });
-  await page.waitForFunction('typeof window.__scMountMs === "number"', { timeout: 90000, polling: 500 });
-  await new Promise((r) => setTimeout(r, 5000));
-  const s1 = await page.evaluate(() => window.__scCanvas.getStats());
-  await new Promise((r) => setTimeout(r, 3000));
-  const s2 = await page.evaluate(() => window.__scCanvas.getStats());
-  results.mixed1000 = { responsive: true, nodes: s2.nodes, pending: s2.pending, rasterizedLastFrame: s2.rasterizedLastFrame, framesDelta: s2.frames - s1.frames };
-} catch (e) {
-  results.mixed1000 = { responsive: false, error: String(e).slice(0, 160) };
-}
-console.log('mixed1000', JSON.stringify(results.mixed1000));
-
-// idle sample at default dataset
-try {
-  await page.goto(BASE + '?mode=gpu', { waitUntil: 'domcontentloaded', timeout: 60000 });
-  await page.waitForFunction('window.__scCanvas && window.__scCanvas.getStats().pending === 0', { timeout: 60000, polling: 500 });
-  await new Promise((r) => setTimeout(r, 4000));
-  results.idle = await page.evaluate(() => ({
-    stats: window.__scCanvas.getStats(),
-    heapMB: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : null,
-  }));
-  await page.screenshot({ path: OUT + 'kpi-idle-default.png' });
-  console.log('idle', JSON.stringify(results.idle.stats));
-} catch (e) {
-  results.idle = { error: String(e).slice(0, 160) };
-}
-
-await fs.writeFile(OUT + 'kpi-realchrome.json', JSON.stringify(results, null, 2));
-await browser.close();
-console.log('KPI_DONE');

@@ -43,7 +43,7 @@ GPU パスは Chrome 157 以降（デスクトップ）で既定動作。非対�
 - `src/matrix/` — 直積展開（variant × theme × width × locale）・宣言寸法による決定論的グリッド・フィルタ
 - `src/shell/` — Toolbar / StatusBar / EmptyState / 計測パネル / MarksPanel / StoryFrame（`data-theme` + `.dark` + `isolation:isolate` + マーク済み backdrop）
 - `src/agent/bridge.ts` — `createAgentView` の view 公開（debounce 800ms）・MCP リクエストのポーリング（500ms）・`createMarks` の描画と注釈の追加 / 削除 / resolved 切替
-- `src/plugins/` — プラグイン API（`types.ts` の `StorycanvasPlugin` / `PluginContext` / `PluginActions`、`registry.ts`、`builtin.tsx` の内蔵 6 プラグイン、`external/*.plugin.tsx` の自動収集）
+- `src/plugins/` — プラグイン API（`types.ts` の `StorycanvasPlugin` / `PluginContext` / `PluginActions`、`registry.ts`、`builtin.tsx` の内蔵 7 プラグイン、`external/*.plugin.tsx` の自動収集）
 - `src/ai/` — AI パネル（`panel.tsx`）・OpenAI 互換クライアント・追加インスタンスの永続化。ツール定義とチャットループは `src/core/` 側にある
 - `src/core/` — ツール定義とハンドラの単一ソース（`tools.ts` の 15 定義 + `mark` 別名）・共有チャットループ（`chat.ts`）・モック応答（`mock.ts`）。ブラウザ / MCP / CLI が同じ定義を読む
 - `vite/` — `storycanvasPlugin()`（baseline + agent + ai の合成）、`/__storycanvas/agent/*` と `/__storycanvas/ai/*` ミドルウェア、`.vrt` / `.agent` / `.marks` の永続化
@@ -53,7 +53,8 @@ GPU パスは Chrome 157 以降（デスクトップ）で既定動作。非対�
 - `storycanvas/` — Qoder プラグイン（`.qoder-plugin/plugin.json` / `.mcp.json` / `skills/storycanvas/SKILL.md` / 起動口）。ディレクトリ名は manifest の `name` に揃えている
 - `src/measure/` — bench（rAF delta fps）・vrt（snapshot→diffImages）・hmr モニタ・レポート
 - `src/components/ui/` — shadcn/ui コピー6種（card / input / badge / alert / checkbox / skeleton）
-- `scripts/verify-kpi.mjs` — 実 Chrome 接続の KPI 検証スイート（puppeteer-core）
+- `src/export/` — コンポーネント書き出し（`capture.ts` の DOM → ExportModel、`registry.ts` の形式レジストリ、`adapters/` の 10 形式、`listExportFormats()` / `generateExport()`、`window.__scExport`）
+- `scripts/` — ego lite 経由の検証スクリプト（共通ドライバ `lib/ego-driver.mjs`、起動ラッパー `run-ego.mjs`、各 `verify-*.mjs` / `spike-lod2.mjs`）
 
 ストーリーは `src/stories/**/*.story.tsx`（ネイティブの `meta`）と `src/stories/**/*.stories.tsx`（CSF）を自動収集する。CSF の対応範囲は Phase 4 を参照。
 
@@ -91,9 +92,55 @@ EOF
   - AI 操作: `/__storycanvas/ai/status` が `{configured:false, mock:true}` のときモック経路で操作ツールが実行される（「このセルを中央に」「右に 120 動かして」「このセルにフォーカスして」「ダークテーマで 3 増やして」「注釈「…」を付けて」「〜を検索して」「タグ … でフィルタして」「フィルタを解除して」「現在の状態は？」）。「story を生成して」はツールを呼ばず案内だけを返す
 - コンソール error・例外・HTTP 4xx は CDP（`Runtime.consoleAPICalled` / `Runtime.exceptionThrown` / `Network.responseReceived`）で収集し 0 件を確認
 
-補助スクリプト（puppeteer-core + 実 Chrome）は `node scripts/verify-kpi.mjs` / `node scripts/verify-csf.mjs` / `node scripts/verify-locale.mjs` に残しているが、合否の主証拠は ego lite の実行結果とし、成果物は `../GPUStory-verify/` に保存する。
+検証スクリプトは同じ ego lite 機構を共通ドライバ（`scripts/lib/ego-driver.mjs`）で包み、`scripts/run-ego.mjs` から実行する。Chrome / puppeteer は起動しない。
 
-## 実測値（2026-12-04）
+```sh
+npm run verify:kpi      # = node scripts/run-ego.mjs scripts/verify-kpi.mjs
+npm run verify:csf
+npm run verify:locale
+npm run verify:drill
+npm run verify:mcp
+npm run verify:lod
+npm run verify:export   # Node のみ（ブラウザ不要）
+npm run verify:export-ui
+```
+
+| スクリプト | 検証内容 |
+|---|---|
+| `scripts/verify-kpi.mjs` | VRT 100 x3（<10 s）/ DOM 300 x3（≥60 fps）/ stress 1000・3000 / HMR（story 編集→復元、bootId 不変）/ mixed 1000 / idle 264・idle CPU 10 s / filmstrip（実ポインタ 6 クリック・heap）/ baseline HTTP roundtrip |
+| `scripts/verify-csf.mjs` | CSF 収集 40 インスタンス（button 16 / status-badge 16 / locale-banner 8）、decorators・storyName・excludeStories、console / 4xx 0 件 |
+| `scripts/verify-locale.mjs` | locale フィルタ 16 セル・ja/en 8/8・ラベル接尾辞・コピー文言・button 44 件 |
+| `scripts/verify-drill.mjs` | 実ポインタのダブルクリックで drill（depth 2）・Esc で解除（depth 0）・ラベル取得 |
+| `scripts/verify-agent-mcp.mjs` | MCP `tools/list` と `mcpToolSpecs()` の一致、view / find / capture（PNG）/ mark 追加→再読込復元→unmark、view 更新 |
+| `scripts/spike-lod2.mjs` | `?lod=1` の 3 回計測（capture 完了・placeholder・idle CPU ≤40）と `?lod=0` |
+| `scripts/verify-export.mjs` | 10 形式の生成 + 構文検証（esbuild / Vue SFC / svelte / Astro / Angular / parse5 / RN / Exact）。レポートを `--out`（既定 `$TMPDIR/storycanvas-export-verify`）に保存 |
+| `scripts/verify-export-ui.mjs` | Export パネルを実ポインタで開き、10 形式の順序・既定 React・各形式の生成タブと拡張子・保存ボタンを確認 |
+
+`run-ego.mjs` は `ego-browser nodejs` に `run(ego)` ラッパーを渡し、最後の `EGO_RESULT {"ok":...}` 行で exit code を決める。ドライバは TaskSpace 名 `storycanvas verify` を再利用し（agent 所有なら継続、ユーザー所有なら時刻付きの別名で作成）、新しい Chrome ウィンドウや別プロファイルは開かない。
+
+補足: agent bridge は dev サーバーごとに 1 ページだけ接続する。複数の ego ページが 5174 に接続していると `/__storycanvas/agent/requests` を先に読んだページが要求を持ち去るため、mark 同期の検証が不安定になる（`verify:mcp` 実行前に他の agent 所有 TaskSpace を `finish` する）。
+
+### 検証結果（2026-12-10・ego lite）
+
+ドライバが `Emulation.setDeviceMetricsOverride` で 1600×900 / DPR1 に正規化した状態の実測（`../GPUStory-verify/kpi-verify.json` ほか）。全ゲート合格。
+
+| 検証 | 実測 | 判定 |
+|---|---|---|
+| VRT 100 x3 | 10,973 / 7,967 / 9,290 ms（中央値 9,290、changed 100/100） | 合格（<10 s） |
+| DOM 300 x3 | 61.8 / 63.1 / 51.2 fps（中央値 61.8） | 合格（≥60） |
+| GPU stress 1,000 x3 | 119.2 / 119.9 / 119.7 fps（p95 9 ms、mount 0.7–1.1 s） | 合格 |
+| GPU stress 3,000 x3 | 114.7 / 114.5 / 113.4 fps（p95 9 ms、mount 6.2–6.6 s） | 合格 |
+| HMR（Button ラベル編集→復元） | 265 ms で反映、bootId 不変、353 ノード | 合格 |
+| filmstrip（実ポインタ 6 クリック） | 11 フレーム、heap 128→117→129 MB | 合格 |
+| mixed 1,000 | 1,022 ノードで応答、pending 0（idle のため frames 増分 0） | 合格 |
+| idle 264 相当 | 353 ノード、rasterized 0 / heap 95 MB、idle CPU 85.3% | 記録（glisse の既知制約） |
+| baseline HTTP roundtrip | POST 200 / list 一致 / GET 200 image/png / DELETE 200 / 消滅 | 合格 |
+| CSF / locale / drill / MCP / LOD | 40 インスタンス / 16 セル・44 件 / depth 2→0 / 9 フラグ true / placeholder 332・CPU 10.2% | 合格 |
+| Export（10 形式 + UI） | 実パーサ込み 10/10、UI でも 10 形式・既定 React・全形式生成・エラー 0 | 合格 |
+
+## 実測値（2026-12-04・履歴）
+
+以下は当時の puppeteer-core + 実 Chrome による記録（比較用に残す）。現行の検証は ego lite 経由で、同じ項目を `npm run verify:kpi` が計測する。
 
 環境: 実 Chrome 158（puppeteer-core 接続）/ M-series Mac / ウィンドウ 1600×900 / DPR 1 / 120Hz display。証拠: `../GPUStory-verify/`（`kpi-run.log`, `kpi2.json`, `kpi2-run.log`, スクリーンショット群）。
 
@@ -331,7 +378,7 @@ theme × width に locale を加え、`variant × theme × width × locale` の�
 | DOM 300 bench（3 run） | 68.2 / 68.4 / 68.8 fps → 中央値 **68.4 fps**（p95 33.3 ms） | **合格**（≥60 fps） |
 | コンソール / 例外 / HTTP 4xx | CDP シグナル 0 件・in-page エラー 0 件（拡張機能由来も 0） | **合格** |
 
-補助（puppeteer-core / 実 Chrome 158、同一アサーション）: locale-verify.json 合格（16 件・8 行・ja/en コピー・error 0）、VRT 中央値 8,440 ms（8,440 / 9,839 / 7,827）、DOM 300 起動スモーク 300/300 マウント・1,181 ms・error 0。
+当時の補助記録（puppeteer-core / 実 Chrome 158、同一アサーション。現在は `npm run verify:*` の ego lite 版に置換）: locale-verify.json 合格（16 件・8 行・ja/en コピー・error 0）、VRT 中央値 8,440 ms（8,440 / 9,839 / 7,827）、DOM 300 起動スモーク 300/300 マウント・1,181 ms・error 0。
 
 証拠: `../GPUStory-verify/phase5/egolite/`（verify.json / locale-matrix.png）、`../GPUStory-verify/phase5/`（locale-verify.json / vrt-parallel.json / dom300-smoke.json / locale-matrix.png）。
 
@@ -610,7 +657,7 @@ Marks パネル（Toolbar「Marks」）で pin / note の追加・削除・resol
 
 ### AI 連動（キャンバス操作専用）
 
-Toolbar「AI」で自然言語操作。プロバイダは OpenAI 互換で、`.env` で差し替える。**AI は操作専用**で、story の生成・コードの編集・ファイル書き込みはしない（生成経路は実装していない）。
+Toolbar「AI」で自然言語操作。プロバイダは OpenAI 互換で、`.env` で差し替える。**AI は操作専用**で、story の生成・コードの編集・ファイル書き込みはしない（コンポーネントの書き出しは Toolbar「Export」の別経路で、AI ツールからは呼ばない）。
 
 ```sh
 # .env（.env.example を参照）
@@ -660,7 +707,7 @@ STORYCANVAS_AI_API_KEY=                            # localhost の base URL で�
 
 - **実 LLM との疎通は未検証**（資格情報が無いため）。検証はモック経路（`/status` が `{configured:false, mock:true}`）でのみ行った。実 API を叩くには `.env` に `STORYCANVAS_AI_BASE_URL` / `STORYCANVAS_AI_MODEL`（外部 API なら `STORYCANVAS_AI_API_KEY`）を設定して dev サーバーを再起動する。有料 API への呼び出しは行っていない
 - **実際の PR へのコメント投稿は未実施**。dryRun と、存在しない PR 番号での失敗経路（下書き返却）だけを検証した
-- 生成機能は実装していない（方針）。story を増やしたい場合は `src/stories/**/*.story.tsx` を手で書く
+- story の自動生成は実装していない（方針）。story を増やしたい場合は `src/stories/**/*.story.tsx` を手で書く。表示中のコンポーネントの書き出しは Toolbar「Export」から行える（→ コンポーネントとして保存）
 
 ## Phase 12（2026-12-08）: 1 コア + 5 経路
 
@@ -720,6 +767,42 @@ AI 操作機能を MCP / CLI / Claude プラグイン / Qoder プラグイン / 
 - marketplace 経由の導入（`claude plugin validate` は install 行の追加を勧めるが、marketplace は未作成）
 - `pr_comment` の実投稿（dry-run のみ）
 
+## コンポーネントとして保存（10 形式・2026-12-10）
+
+Toolbar「Export」（7 つ目の内蔵プラグイン `src/shell/ExportPanel.tsx`）で、保存するストーリーと形式を選び、表示中のコンポーネントを他フレームワークのコードとして生成する。生成物はパネルにファイルタブ・プレビューとして表示され、コピー / 1 ファイルのダウンロード / すべて保存ができる。既定は React (CSF)。
+
+| # | 形式（UI 表示順） | 拡張子 | 検証 |
+|---|---|---|---|
+| 1 | React (CSF)（既定） | `.stories.tsx` | esbuild (tsx) |
+| 2 | Vue (SFC) | `.vue` | @vue/compiler-sfc |
+| 3 | Svelte | `.svelte` | svelte/compiler |
+| 4 | Astro | `.astro` | @astrojs/compiler |
+| 5 | HTML + CSS | `.html` | parse5 |
+| 6 | Exact (Contract) | `.contract` | `contract-syntax-check`（expo/exact の実パーサ）+ 語彙検査 |
+| 7 | React Native | `.tsx` | esbuild (tsx) + RN プリミティブ検査 |
+| 8 | Lit | `.ts` | esbuild (ts, decorators) |
+| 9 | SolidJS | `.tsx` | esbuild (tsx) + solid-js 検査 |
+| 10 | Angular | `.component.ts` | esbuild (ts, decorators) + @angular/compiler `parseTemplate` |
+
+### 保存機構
+
+- ドメイン: `src/export/capture.ts` がインスタンスの DOM を読み、props（`CAPTURE_PROPS`）・テキスト・クラス名を `ExportModel`（componentName / storyName / variants[].tree）に落とす
+- 形式: `src/export/registry.ts` の `ExportAdapter`（`id` / `label` / `extension` / `language` / `validator` / `dependencies` / `files(model)`）。`src/export/index.ts` の `BUILTIN_ADAPTERS` が UI の並び順で、先頭が既定の `react`
+- 出力: `generateExport(model, formatId)` が `ExportFile[]`（path / content / language）を返し、UI は `Blob` + `<a download>` で保存する。**サーバー API や story ファイルへは書き込まない**
+- 自動化フック: `window.__scExport.formats()` / `window.__scExport.generate(model, formatId)`
+- 形式の追加: `src/export/adapters/<name>.ts` にアダプタを実装し、`BUILTIN_ADAPTERS`（または `registerExportAdapter()`）へ登録する。UI の選択肢はレジストリから生成される
+
+### 制約
+
+- 10 形式はいずれも「キャプチャした DOM マークアップ + 代表 props」の再構成で、元コードの完全復元ではない。動的ロジック・イベントハンドラ本体・条件分岐は含まない
+- React Native は `View` / `Text` / `Pressable` などの RN プリミティブだけを使う（web タグは不可）。Angular は standalone component + `@if`、Svelte は 5（runes）、Astro は frontmatter + template、HTML は単一ファイル
+- Exact (Contract) は `contract-vocab.ts` の語彙（102 タグ / 345 スタイル / 63 属性）に収まる範囲だけを出力する。`data-*` / `class` / `div` / `span` / `h1`〜`h6` / `a` / `img` / `label` / `form` は使わない
+- 形式ごとの検証は devDependencies のパーサで行い、実行時にブラウザやサーバーへ依存しない
+
+### 検証（`npm run verify:export`）
+
+`scripts/fixtures/export-model.json` から 10 形式を生成し、上表のパーサで構文検証する。出力先は `--out` / `SC_EXPORT_OUT`、未指定なら `$TMPDIR/storycanvas-export-verify`（`report.json` / `report.md` と各形式の生成物）。2026-12-10 の実行で 10/10 合格（失敗時は exit 1）。Exact は `CONTRACT_SYNTAX_CHECK` に expo/exact の `contract-syntax-check` を指定すると `parse_source_all` まで通す（指定が無い場合は `contract-vocab.ts` との語彙検査のみ）。構文の根拠は expo/exact `@32f7aa21` の `contract/lower/src/tags.rs:485`（`press=action("x")` を受理）と語彙表。
+
 ## 既知の制約
 
 外部要因または上流の挙動によるもので、このリポジトリの実装では解消できないもの。
@@ -741,5 +824,5 @@ AI 操作機能を MCP / CLI / Claude プラグイン / Qoder プラグイン / 
 - **v1 store は移行せず破棄**: `storycanvas.edits.v1` は指紋を持たず検証できないため、読み込み時に削除する。誤適用を防ぐことを優先した
 - **セル枠と内容の混在選択は扱わない**: `clampTransform` は全レイヤー同一スコープのときだけクランプし、混在時は何もしない。スコープごとに操作モデルが違う（セル = キャンバス bounds、内容 = セル body 内）ため
 - **AI キーは dev サーバー側だけが読む**: ブラウザが受け取るのは `/__storycanvas/ai/status` の `{configured, mock, baseUrl, model}` だけ。キーはバンドルにも localStorage にも入らない
-- **AI は操作専用**: キャンバスの移動・フォーカス・追加・フィルタ・注釈だけをツールに持ち、story の生成やコードの編集はしない。生成経路（`generate_story` / `PluginActions.writeStory` / `/__storycanvas/ai/story`）は持たず、`PluginActions` にもファイル書き込み API を公開しない
+- **AI は操作専用**: キャンバスの移動・フォーカス・追加・フィルタ・注釈だけをツールに持ち、story の生成やコードの編集はしない。生成経路（`generate_story` / `PluginActions.writeStory` / `/__storycanvas/ai/story`）は持たず、`PluginActions` にもファイル書き込み API を公開しない。コンポーネント書き出し（`src/export/`）は UI が生成したテキストを Blob でダウンロードするだけで、サーバーや story には書き込まない
 - **PR 投稿は gh CLI 経由**: トークンを発行・保持せず、既存の gh 認証をそのまま使う。shell を介さない spawn で `gh pr comment` を呼び、dryRun と失敗時は投稿せず下書きを返す

@@ -1,0 +1,141 @@
+// ego lite 用の共通ドライバ。ブラウザは ego lite の TaskSpace だけを使い、
+// Chrome / puppeteer は起動しない。各 verify スクリプトは run(ego) を export し、
+// scripts/run-ego.mjs から `ego-browser nodejs` 経由で実行する。
+import fs from 'node:fs/promises';
+
+export const BASE = 'http://localhost:5174/';
+export const OUT = '/Users/hypersthene/lab/GPUStory-verify/';
+
+export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+export const median = (xs) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)];
+
+export async function openSpace(ego, name = 'storycanvas verify') {
+  const spaces = await ego.listTaskSpaces();
+  const entry = spaces.find((s) => s.name === name);
+  let task;
+  if (!entry) task = await ego.taskSpace(name);
+  else if (entry.ownership === 'agent') task = await ego.taskSpace(entry.id);
+  // ユーザー所有の同名スペースは奪わず、別名で作る。
+  else task = await ego.taskSpace(`${name} ${new Date().toISOString().slice(11, 19)}`);
+  const pages = await task.pages();
+  const page = pages[0] ?? (await task.adopt((await task.tabs())[0].page));
+  // 背景タブ扱いだと dev-server との mark 同期などが遅れるため前面化する。
+  await page.cdp('Page.bringToFront').catch(() => {});
+  // 旧 Chrome 検証と同じ 1600x900 / DPR1 に揃える（ego 既定は 1512x759 / DPR2）。
+  await page
+    .cdp('Emulation.setDeviceMetricsOverride', { width: 1600, height: 900, deviceScaleFactor: 1, mobile: false })
+    .catch(() => {});
+  return { task, page };
+}
+
+export async function finish(task, keep = []) {
+  await task.finish({ keep });
+}
+
+/** console error / JS 例外 / HTTP 4xx を CDP イベントから集める準備。 */
+export async function installDiagnostics(page) {
+  await page.cdp('Runtime.enable');
+  await page.cdp('Network.enable');
+  // egoAutomated は console イベントを隠すため、検証中だけ切る。
+  try {
+    await page.cdp('egoAutomated.disable');
+  } catch {
+    // 既に無効なら無視する。
+  }
+}
+
+export function createDiagnostics() {
+  return { errors: [], badResponses: [] };
+}
+
+/** バッファ済みイベントを読み切って diagnostics に足す（読み取りでクリアされる）。 */
+export async function collectDiagnostics(page, diag) {
+  const events = await page.events();
+  for (const e of events) {
+    if (e.method === 'Runtime.consoleAPICalled' && e.params.type === 'error') {
+      const text = (e.params.args ?? [])
+        .map((a) => a.value ?? a.description ?? '')
+        .filter(Boolean)
+        .join(' ');
+      if (text) diag.errors.push(text);
+    } else if (e.method === 'Runtime.exceptionThrown') {
+      const d = e.params.exceptionDetails ?? {};
+      diag.errors.push(d.exception?.description ?? d.text ?? 'exception');
+    } else if (e.method === 'Network.responseReceived') {
+      const status = e.params.response.status;
+      if (status >= 400) diag.badResponses.push(`${status} ${e.params.response.url}`);
+    }
+  }
+  return diag;
+}
+
+export async function gotoReady(page, url, { settle = 2000, mountTimeout = 120000 } = {}) {
+  await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 });
+  await page.waitForFunction('typeof window.__scMountMs === "number"', undefined, { timeout: mountTimeout });
+  await page.waitForFunction('window.__scCanvas && window.__scCanvas.getStats().pending === 0', undefined, {
+    timeout: 60000,
+  });
+  await sleep(settle);
+}
+
+export async function metrics(page) {
+  // Performance.enable をしないと TaskDuration / ScriptDuration が返らない。
+  await page.cdp('Performance.enable');
+  const m = await page.cdp('Performance.getMetrics');
+  const map = {};
+  for (const { name, value } of m.metrics) map[name] = value;
+  return map;
+}
+
+/** 以前の page.metrics() と同じく TaskDuration の増分から CPU 相当を出す。 */
+export async function idleCpu(page, ms = 10000) {
+  const t0 = await metrics(page);
+  const wall0 = Date.now();
+  await sleep(ms);
+  const t1 = await metrics(page);
+  const wall = (Date.now() - wall0) / 1000;
+  return {
+    pct: Math.round(((t1.TaskDuration - t0.TaskDuration) / wall) * 1000) / 10,
+    wall,
+    scriptMs: Math.round((t1.ScriptDuration - t0.ScriptDuration) * 1000),
+  };
+}
+
+/** インスタンスキーのセル中心をスクリーン座標で返す。 */
+export function nodePoint(page, key) {
+  return page.evaluate((k) => {
+    const c = window.__scCanvas;
+    const inst = window.__scLayout.instances.find((i) => i.key === k);
+    if (!inst) return null;
+    const p = c.worldToScreen({ x: inst.rect.x + inst.rect.width / 2, y: inst.rect.y + inst.rect.height / 2 });
+    const sr = c.surface.getBoundingClientRect();
+    return { x: p.x + sr.left, y: p.y + sr.top };
+  }, key);
+}
+
+/** セル内の要素（button など）の中心をスクリーン座標で返す。 */
+export function cellElementPoint(page, key, selector = 'button') {
+  return page.evaluate(
+    ({ k, sel }) => {
+      const c = window.__scCanvas;
+      const inst = window.__scLayout.instances.find((i) => i.key === k);
+      if (!inst) return null;
+      const el = c.getNodes().find((e) => {
+        const r = c.getNodeRect(e);
+        return r && Math.abs(r.x - inst.rect.x) < 1 && Math.abs(r.y - inst.rect.y) < 1;
+      });
+      const target = el?.querySelector(sel);
+      if (!target) return null;
+      const r = c.getElementRect(target);
+      const p = c.worldToScreen({ x: r.x + r.width / 2, y: r.y + r.height / 2 });
+      const sr = c.surface.getBoundingClientRect();
+      return { x: p.x + sr.left, y: p.y + sr.top };
+    },
+    { k: key, sel: selector },
+  );
+}
+
+export async function writeJson(dir, name, value) {
+  await fs.mkdir(dir, { recursive: true });
+  await fs.writeFile(`${dir}${name}`, JSON.stringify(value, null, 2));
+}

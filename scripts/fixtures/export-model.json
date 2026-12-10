@@ -1,0 +1,467 @@
+{
+  "storyId": "csf/csf-status-badge",
+  "title": "CSF/Status Badge",
+  "componentName": "CSFStatusBadge",
+  "tags": [
+    "csf",
+    "csf-demo"
+  ],
+  "source": "./csf/status-badge.stories.tsx",
+  "height": 64,
+  "props": [
+    {
+      "name": "variant",
+      "type": "string",
+      "values": [
+        "default"
+      ]
+    },
+    {
+      "name": "children",
+      "type": "string",
+      "values": [
+        "New"
+      ]
+    }
+  ],
+  "variants": [
+    {
+      "id": "Default",
+      "label": "Default",
+      "args": {
+        "variant": "default",
+        "children": "New"
+      },
+      "tags": [],
+      "height": 64,
+      "animated": false,
+      "axes": {
+        "theme": "light",
+        "width": 375,
+        "locale": "ja"
+      },
+      "tree": {
+        "tag": "div",
+        "attrs": {
+          "data-testid": "csf-csf-status-badge-default"
+        },
+        "styles": {
+          "display": "flex",
+          "position": "relative",
+          "top": "0px",
+          "right": "0px",
+          "bottom": "0px",
+          "left": "0px",
+          "width": "375px",
+          "height": "64px",
+          "padding-top": "16px",
+          "padding-right": "16px",
+          "padding-bottom": "16px",
+          "padding-left": "16px",
+          "flex-direction": "column",
+          "justify-content": "center",
+          "gap": "12px",
+          "row-gap": "12px",
+          "column-gap": "12px",
+          "color": "rgb(24, 24, 27)",
+          "font-family": "system-ui, -apple-system, \"Segoe UI\", \"Hiragino Sans\", \"Noto Sans JP\", sans-serif",
+          "font-size": "16px",
+          "font-weight": "400",
+          "font-style": "normal",
+          "line-height": "24px",
+          "letter-spacing": "normal",
+          "text-align": "start",
+          "text-transform": "none",
+          "white-space": "normal"
+        },
+        "children": [
+          {
+            "tag": "span",
+            "attrs": {
+              "data-slot": "badge"
+            },
+            "styles": {
+              "display": "flex",
+              "width": "43.5312px",
+              "height": "22px",
+              "min-width": "auto",
+              "min-height": "auto",
+              "padding-top": "2px",
+              "padding-right": "8px",
+              "padding-bottom": "2px",
+              "padding-left": "8px",
+              "flex-shrink": "0",
+              "justify-content": "center",
+              "align-items": "center",
+              "gap": "4px",
+              "row-gap": "4px",
+              "column-gap": "4px",
+              "background-color": "oklch(0.205 0 0)",
+              "color": "oklch(0.985 0 0)",
+              "border-top-width": "1px",
+              "border-right-width": "1px",
+              "border-bottom-width": "1px",
+              "border-left-width": "1px",
+              "border-top-color": "rgba(0, 0, 0, 0)",
+              "border-right-color": "rgba(0, 0, 0, 0)",
+              "border-bottom-color": "rgba(0, 0, 0, 0)",
+              "border-left-color": "rgba(0, 0, 0, 0)",
+              "border-top-left-radius": "8px",
+              "border-top-right-radius": "8px",
+              "border-bottom-right-radius": "8px",
+              "border-bottom-left-radius": "8px",
+              "font-size": "12px",
+              "font-weight": "500",
+              "line-height": "16px",
+              "white-space": "nowrap",
+              "overflow-x": "hidden",
+              "overflow-y": "hidden",
+              "transition": "color 0.15s cubic-bezier(0.4, 0, 0.2, 1), box-shadow 0.15s cubic-bezier(0.4, 0, 0.2, 1)"
+            },
+            "children": [
+              {
+                "tag": "#text",
+                "attrs": {},
+                "styles": {},
+                "text": "New",
+                "children": []
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "Destructive",
+      "label": "Destructive (storyName)",
+      "args": {
+        "variant": "default",
+        "children": "Failed"
+      },
+      "tags": [],
+      "height": 64,
+      "animated": false,
+      "axes": {
+        "theme": "light",
+        "width": 375,
+        "locale": "ja"
+      },
+      "tree": {
+        "tag": "div",
+        "attrs": {
+          "data-testid": "csf-csf-status-badge-destructive"
+        },
+        "styles": {
+          "display": "flex",
+          "position": "relative",
+          "top": "0px",
+          "right": "0px",
+          "bottom": "0px",
+          "left": "0px",
+          "width": "375px",
+          "height": "64px",
+          "padding-top": "16px",
+          "padding-right": "16px",
+          "padding-bottom": "16px",
+          "padding-left": "16px",
+          "flex-direction": "column",
+          "justify-content": "center",
+          "gap": "12px",
+          "row-gap": "12px",
+          "column-gap": "12px",
+          "color": "rgb(24, 24, 27)",
+          "font-family": "system-ui, -apple-system, \"Segoe UI\", \"Hiragino Sans\", \"Noto Sans JP\", sans-serif",
+          "font-size": "16px",
+          "font-weight": "400",
+          "font-style": "normal",
+          "line-height": "24px",
+          "letter-spacing": "normal",
+          "text-align": "start",
+          "text-transform": "none",
+          "white-space": "normal"
+        },
+        "children": [
+          {
+            "tag": "span",
+            "attrs": {
+              "data-slot": "badge"
+            },
+            "styles": {
+              "display": "flex",
+              "width": "52.1953px",
+              "height": "22px",
+              "min-width": "auto",
+              "min-height": "auto",
+              "padding-top": "2px",
+              "padding-right": "8px",
+              "padding-bottom": "2px",
+              "padding-left": "8px",
+              "flex-shrink": "0",
+              "justify-content": "center",
+              "align-items": "center",
+              "gap": "4px",
+              "row-gap": "4px",
+              "column-gap": "4px",
+              "background-color": "oklch(0.577 0.245 27.325)",
+              "color": "rgb(255, 255, 255)",
+              "border-top-width": "1px",
+              "border-right-width": "1px",
+              "border-bottom-width": "1px",
+              "border-left-width": "1px",
+              "border-top-color": "rgba(0, 0, 0, 0)",
+              "border-right-color": "rgba(0, 0, 0, 0)",
+              "border-bottom-color": "rgba(0, 0, 0, 0)",
+              "border-left-color": "rgba(0, 0, 0, 0)",
+              "border-top-left-radius": "8px",
+              "border-top-right-radius": "8px",
+              "border-bottom-right-radius": "8px",
+              "border-bottom-left-radius": "8px",
+              "font-size": "12px",
+              "font-weight": "500",
+              "line-height": "16px",
+              "white-space": "nowrap",
+              "overflow-x": "hidden",
+              "overflow-y": "hidden",
+              "transition": "color 0.15s cubic-bezier(0.4, 0, 0.2, 1), box-shadow 0.15s cubic-bezier(0.4, 0, 0.2, 1)"
+            },
+            "children": [
+              {
+                "tag": "#text",
+                "attrs": {},
+                "styles": {},
+                "text": "Failed",
+                "children": []
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "Outline",
+      "label": "Outline (custom name)",
+      "args": {
+        "variant": "outline",
+        "children": "Outline"
+      },
+      "tags": [],
+      "height": 64,
+      "animated": false,
+      "axes": {
+        "theme": "light",
+        "width": 375,
+        "locale": "ja"
+      },
+      "tree": {
+        "tag": "div",
+        "attrs": {
+          "data-testid": "csf-csf-status-badge-outline"
+        },
+        "styles": {
+          "display": "flex",
+          "position": "relative",
+          "top": "0px",
+          "right": "0px",
+          "bottom": "0px",
+          "left": "0px",
+          "width": "375px",
+          "height": "64px",
+          "padding-top": "16px",
+          "padding-right": "16px",
+          "padding-bottom": "16px",
+          "padding-left": "16px",
+          "flex-direction": "column",
+          "justify-content": "center",
+          "gap": "12px",
+          "row-gap": "12px",
+          "column-gap": "12px",
+          "color": "rgb(24, 24, 27)",
+          "font-family": "system-ui, -apple-system, \"Segoe UI\", \"Hiragino Sans\", \"Noto Sans JP\", sans-serif",
+          "font-size": "16px",
+          "font-weight": "400",
+          "font-style": "normal",
+          "line-height": "24px",
+          "letter-spacing": "normal",
+          "text-align": "start",
+          "text-transform": "none",
+          "white-space": "normal"
+        },
+        "children": [
+          {
+            "tag": "span",
+            "attrs": {
+              "data-slot": "badge"
+            },
+            "styles": {
+              "display": "flex",
+              "width": "59.5312px",
+              "height": "22px",
+              "min-width": "auto",
+              "min-height": "auto",
+              "padding-top": "2px",
+              "padding-right": "8px",
+              "padding-bottom": "2px",
+              "padding-left": "8px",
+              "flex-shrink": "0",
+              "justify-content": "center",
+              "align-items": "center",
+              "gap": "4px",
+              "row-gap": "4px",
+              "column-gap": "4px",
+              "color": "oklch(0.145 0 0)",
+              "border-top-width": "1px",
+              "border-right-width": "1px",
+              "border-bottom-width": "1px",
+              "border-left-width": "1px",
+              "border-top-color": "oklch(0.145 0 0)",
+              "border-right-color": "oklch(0.145 0 0)",
+              "border-bottom-color": "oklch(0.145 0 0)",
+              "border-left-color": "oklch(0.145 0 0)",
+              "border-top-left-radius": "8px",
+              "border-top-right-radius": "8px",
+              "border-bottom-right-radius": "8px",
+              "border-bottom-left-radius": "8px",
+              "font-size": "12px",
+              "font-weight": "500",
+              "line-height": "16px",
+              "white-space": "nowrap",
+              "overflow-x": "hidden",
+              "overflow-y": "hidden",
+              "transition": "color 0.15s cubic-bezier(0.4, 0, 0.2, 1), box-shadow 0.15s cubic-bezier(0.4, 0, 0.2, 1)"
+            },
+            "children": [
+              {
+                "tag": "#text",
+                "attrs": {},
+                "styles": {},
+                "text": "Outline",
+                "children": []
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "Secondary",
+      "label": "Secondary",
+      "args": {
+        "variant": "secondary",
+        "children": "Draft"
+      },
+      "tags": [],
+      "height": 64,
+      "animated": false,
+      "axes": {
+        "theme": "light",
+        "width": 375,
+        "locale": "ja"
+      },
+      "tree": {
+        "tag": "div",
+        "attrs": {
+          "data-testid": "csf-csf-status-badge-secondary"
+        },
+        "styles": {
+          "display": "flex",
+          "position": "relative",
+          "top": "0px",
+          "right": "0px",
+          "bottom": "0px",
+          "left": "0px",
+          "width": "375px",
+          "height": "64px",
+          "padding-top": "16px",
+          "padding-right": "16px",
+          "padding-bottom": "16px",
+          "padding-left": "16px",
+          "flex-direction": "column",
+          "justify-content": "center",
+          "gap": "12px",
+          "row-gap": "12px",
+          "column-gap": "12px",
+          "color": "rgb(24, 24, 27)",
+          "font-family": "system-ui, -apple-system, \"Segoe UI\", \"Hiragino Sans\", \"Noto Sans JP\", sans-serif",
+          "font-size": "16px",
+          "font-weight": "400",
+          "font-style": "normal",
+          "line-height": "24px",
+          "letter-spacing": "normal",
+          "text-align": "start",
+          "text-transform": "none",
+          "white-space": "normal"
+        },
+        "children": [
+          {
+            "tag": "span",
+            "attrs": {
+              "data-slot": "badge"
+            },
+            "styles": {
+              "display": "flex",
+              "width": "47.4297px",
+              "height": "22px",
+              "min-width": "auto",
+              "min-height": "auto",
+              "padding-top": "2px",
+              "padding-right": "8px",
+              "padding-bottom": "2px",
+              "padding-left": "8px",
+              "flex-shrink": "0",
+              "justify-content": "center",
+              "align-items": "center",
+              "gap": "4px",
+              "row-gap": "4px",
+              "column-gap": "4px",
+              "background-color": "oklch(0.97 0 0)",
+              "color": "oklch(0.205 0 0)",
+              "border-top-width": "1px",
+              "border-right-width": "1px",
+              "border-bottom-width": "1px",
+              "border-left-width": "1px",
+              "border-top-color": "rgba(0, 0, 0, 0)",
+              "border-right-color": "rgba(0, 0, 0, 0)",
+              "border-bottom-color": "rgba(0, 0, 0, 0)",
+              "border-left-color": "rgba(0, 0, 0, 0)",
+              "border-top-left-radius": "8px",
+              "border-top-right-radius": "8px",
+              "border-bottom-right-radius": "8px",
+              "border-bottom-left-radius": "8px",
+              "font-size": "12px",
+              "font-weight": "500",
+              "line-height": "16px",
+              "white-space": "nowrap",
+              "overflow-x": "hidden",
+              "overflow-y": "hidden",
+              "transition": "color 0.15s cubic-bezier(0.4, 0, 0.2, 1), box-shadow 0.15s cubic-bezier(0.4, 0, 0.2, 1)"
+            },
+            "children": [
+              {
+                "tag": "#text",
+                "attrs": {},
+                "styles": {},
+                "text": "Draft",
+                "children": []
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "axes": {
+    "themes": [
+      "light",
+      "dark"
+    ],
+    "widths": [
+      375,
+      768
+    ],
+    "locales": [
+      "ja"
+    ]
+  },
+  "notes": [],
+  "capturedAt": "2026-12-10T00:00:00.000Z"
+}

@@ -34,6 +34,10 @@ export interface StoryMeta<P = any> {
   themes?: readonly Theme[];
   locales?: readonly string[];
   backdrop?: Backdrop;
+  /** エクスポートに載せる説明（CSF の parameters.docs.description.component など）。 */
+  description?: string;
+  /** エクスポートに載せるソースの相対パス。 */
+  sourcePath?: string;
   render?: (props: P, ctx: StoryContext) => ReactNode;
 }
 

@@ -23,12 +23,12 @@ await page.waitForFunction(() => typeof window.__scMountMs === "number", undefin
 await page.click('loc=role:button[name="Inspect"]');
 await page.evaluate(() => {
   const c = window.__scCanvas;
-  const n = window.__scLayout.instances.find((i) => i.key === "glisse/switch/on/light/375");
+  const n = window.__scLayout.instances.find((i) => i.key === "glisse/switch/on/light/375/ja");
   const vw = c.surface.clientWidth, vh = c.surface.clientHeight;
   c.setCamera({ x: n.rect.x + n.rect.width / 2 - vw / 2, y: n.rect.y + n.rect.height / 2 - vh / 2, zoom: 1 });
 });
 await page.waitForTimeout(800);
-let p = await nodePoint("glisse/switch/on/light/375");
+let p = await nodePoint("glisse/switch/on/light/375/ja");
 await page.keyboard.down("Shift");
 await page.mouse.click(p.x, p.y, { label: "shift-click switch node" });
 await page.keyboard.up("Shift");
@@ -95,7 +95,7 @@ await page.waitForTimeout(4000);
 const refractOverview = await page.evaluate(() => document.querySelectorAll('[data-glisse-refraction="off"]').length);
 const lodOverview = await page.evaluate(() => window.__scLod);
 const shot6a = await page.screenshot({ path: V + "phase2-lod-overview.png" });
-p = await nodePoint("glisse/glass/regular/light/768");
+p = await nodePoint("glisse/glass/regular/light/768/ja");
 await page.keyboard.down("Shift");
 await page.mouse.click(p.x, p.y, { label: "shift-click node at overview" });
 await page.keyboard.up("Shift");
@@ -103,7 +103,7 @@ await page.waitForTimeout(800);
 const v3 = await page.evaluate(() => ({ lod: window.__scLod, inspector: window.__scInspector }));
 await page.evaluate(() => {
   const c = window.__scCanvas;
-  const n = window.__scLayout.instances.find((i) => i.key === "glisse/glass/regular/light/768");
+  const n = window.__scLayout.instances.find((i) => i.key === "glisse/glass/regular/light/768/ja");
   const vw = c.surface.clientWidth, vh = c.surface.clientHeight;
   c.setCamera({ x: n.rect.x + n.rect.width / 2 - vw / 2, y: n.rect.y + n.rect.height / 2 - vh / 2, zoom: 1 });
 });
