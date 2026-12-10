@@ -60,9 +60,35 @@ export function listExportFormats(): ExportFormatInfo[] {
   }));
 }
 
+import type { StoryMeta } from '../stories/types';
+import { buildExportModel } from './capture';
+import type { BuildOptions, ExportInstanceLike } from './capture';
+
 export interface StoryCanvasExportHook {
   formats(): ExportFormatInfo[];
   generate(model: ExportModel, formatId: string): ExportFile[];
+  build(storyId: string): ExportModel;
+  registerProvider(provider: ExportProvider): void;
+}
+
+/** ページのストーリー registry / レイアウトへの読み取り専用の橋渡し。App が登録する。 */
+export interface ExportProvider {
+  stories(): readonly StoryMeta[];
+  instances(): readonly ExportInstanceLike[];
+  buildOptions?(): BuildOptions | undefined;
+}
+
+let provider: ExportProvider | null = null;
+
+export function registerExportProvider(next: ExportProvider | null): void {
+  provider = next;
+}
+
+export function buildModelFor(storyId: string): ExportModel {
+  if (!provider) throw new Error('export provider が未登録です（アプリの起動を待ってください）');
+  const meta = provider.stories().find((s) => s.id === storyId);
+  if (!meta) throw new Error(`story ${storyId} が見つかりません`);
+  return buildExportModel(meta, provider.instances(), provider.buildOptions?.());
 }
 
 declare global {
@@ -72,5 +98,10 @@ declare global {
 }
 
 if (typeof window !== 'undefined') {
-  window.__scExport = { formats: listExportFormats, generate: generateExport };
+  window.__scExport = {
+    formats: listExportFormats,
+    generate: generateExport,
+    build: buildModelFor,
+    registerProvider: registerExportProvider,
+  };
 }

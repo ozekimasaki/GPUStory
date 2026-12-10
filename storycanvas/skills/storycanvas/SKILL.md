@@ -1,6 +1,6 @@
 ---
 name: storycanvas
-description: StoryCanvas の無限キャンバスを操作する。要素ツリーの取得・検索・PNG 撮影・注釈の追加と解決・PR へのコメント投稿・AI によるセル操作（移動・フォーカス・複製・フィルタ）を、CLI または MCP サーバー経由で実行する。StoryCanvas の dev サーバーとブラウザタブが開いているとき、または storycanvas / storycanvas-mcp を使う指示が出たときに使う。
+description: StoryCanvas の無限キャンバスを操作する。要素ツリーの取得・検索・PNG 撮影・注釈の追加と解決・PR へのコメント投稿・AI によるセル操作（移動・フォーカス・複製・フィルタ）に加え、story / variant / component の作成、story 一覧と選択、10 形式のコンポーネント書き出し、ファイル出力、任意 JS 実行（明示 opt-in）を、CLI または MCP サーバー経由で実行する。StoryCanvas の dev サーバーとブラウザタブが開いているとき、または storycanvas / storycanvas-mcp を使う指示が出たときに使う。
 ---
 
 # StoryCanvas 操作
@@ -39,9 +39,19 @@ storycanvas resolve <id>                       # 解決済みにする
 storycanvas export                             # 未解決の注釈を markdown へ
 storycanvas ai chat "このセルを中央に"           # AI に操作を指示
 storycanvas call add_instances '{"count":3}'   # 任意のツールを直接呼ぶ
+storycanvas capabilities                       # 旗・許可ルート・ツール一覧
+storycanvas stories [storyId]                  # story 一覧 / 1 件の要約
+storycanvas select-story demo/locale --variant actions --theme dark
+storycanvas create-story @spec.json --write --mount   # JSON 仕様から story を作成
+storycanvas add-variant demo/locale @variant.json --write
+storycanvas create-component @component.json --write
+storycanvas export-component demo/locale --all --out out/my-export
+storycanvas write-file out/note.txt "hello" --overwrite
+storycanvas eval "return document.title"       # page eval（要 ALLOW_EVAL_PAGE）
+storycanvas eval "return process.cwd()" --node # node eval（要 ALLOW_EVAL_NODE）
 ```
 
-MCP のツール名は `view` / `find` / `capture` / `add_mark`（別名 `mark`）/ `marks` / `unmark` / `resolve` / `export` / `pr_comment`、AI 操作は `center_cell` / `focus_cell` / `move_cell` / `add_instances` / `set_filter` / `describe_canvas`。
+MCP のツール名は `view` / `find` / `capture` / `add_mark`（別名 `mark`）/ `marks` / `unmark` / `resolve` / `export` / `pr_comment`、AI 操作は `center_cell` / `focus_cell` / `move_cell` / `add_instances` / `set_filter` / `describe_canvas`、作成・書き出し・eval は `stories` / `select_story` / `export_component` / `eval_page` / `capabilities` / `create_story` / `add_story_variant` / `create_component` / `edit_generated_file` / `export_to_files` / `capture_to_file` / `write_file` / `eval_node`。全 29 specs（28 定義 + `mark` 別名）。
 
 ## 判断ルール
 
@@ -53,6 +63,10 @@ MCP のツール名は `view` / `find` / `capture` / `add_mark`（別名 `mark`�
 
 ## 安全ルール
 
+- 書き込み・生成・eval は既定で無効。`capabilities` で有効な旗を確認し、403 が返ったら環境変数名をユーザーに伝える（勝手に `.env` を書き換えない）。旗の階層: `STORYCANVAS_ALLOW_WRITE` → `STORYCANVAS_ALLOW_SCAFFOLD` → `STORYCANVAS_ALLOW_CODE_GEN`、eval は `STORYCANVAS_ALLOW_EVAL_PAGE` / `STORYCANVAS_ALLOW_EVAL_NODE`。
+- 作成ツールは `dryRun` 既定 true。ユーザーが作成を明示したときだけ `dryRun: false`（CLI は `--write`）にする。書き込み先は許可ルート（既定 `src/stories/generated` / `src/components/generated` / `out`）に限られる。
+- `eval_page` / `eval_node` は sandbox ではない。ユーザーが明示的に許可した場合だけ使い、取得した情報や実行内容を報告する。外部へ送信するコードは書かない。
+- `export_to_files` / `write_file` は既存ファイルを上書きし得る。既定は overwrite 無効。上書きが必要なら対象パスを提示して承認を得る。
 - `pr_comment` は GitHub へ実際に投稿し、取り消せない。必ず `dryRun: true`（CLI は `--dry-run`）で下書きを作り、対象 PR と本文をユーザーへ提示して明示の承認を得てから投稿する。
 - `unmark` は注釈を削除する。実行前に id と本文を提示して確認を取る。
 - `gh` が未認証なら投稿は失敗する。認証を求めたり、トークンを作成したりしない。

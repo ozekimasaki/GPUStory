@@ -17,7 +17,15 @@ export function createServerCaps({ base, repoDir, timeoutMs = 12000 } = {}) {
     const r = await fetch(API + path, init);
     if (r.status === 204) return { status: r.status, body: null };
     const text = await r.text();
-    return { status: r.status, body: text ? JSON.parse(text) : null };
+    let body = null;
+    if (text) {
+      try {
+        body = JSON.parse(text);
+      } catch {
+        body = { error: text.slice(0, 500) };
+      }
+    }
+    return { status: r.status, body };
   };
 
   const json = (method, body) => ({
@@ -28,7 +36,10 @@ export function createServerCaps({ base, repoDir, timeoutMs = 12000 } = {}) {
 
   const requestPage = async (req, timeout = timeoutMs) => {
     const q = await http('/requests', json('POST', req));
-    if (q.status !== 200) throw new Error(`dev server unreachable (${q.status})`);
+    if (q.status !== 200) {
+      const detail = q.body?.error ? `: ${q.body.error}` : '';
+      throw new Error(`dev server rejected the request (${q.status})${detail}`);
+    }
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeout);
     try {
@@ -39,6 +50,19 @@ export function createServerCaps({ base, repoDir, timeoutMs = 12000 } = {}) {
     } finally {
       clearTimeout(timer);
     }
+  };
+
+  let capsCache = null;
+  /** 能力の照会。既定 5 秒キャッシュ（tools/list の絞り込みなどで連打しないため）。 */
+  const capabilities = async ({ refresh = false } = {}) => {
+    if (!refresh && capsCache && Date.now() - capsCache.at < 5000) return capsCache.value;
+    const r = await http('/capabilities');
+    if (r.status !== 200) {
+      const detail = r.body?.error ? `: ${r.body.error}` : '';
+      throw new Error(`capabilities unavailable (${r.status})${detail}`);
+    }
+    capsCache = { at: Date.now(), value: r.body };
+    return r.body;
   };
 
   /** shell を介さない spawn。トークンは扱わず、既存の gh 認証をそのまま使う。 */
@@ -67,6 +91,7 @@ export function createServerCaps({ base, repoDir, timeoutMs = 12000 } = {}) {
     patch: (path, body) => http(path, json('PATCH', body)),
     del: (path) => http(path, { method: 'DELETE' }),
     requestPage,
+    capabilities,
     run,
     newId: () => randomUUID(),
   };

@@ -34,12 +34,15 @@ claude --plugin-dir /path/to/GPUStory/claude-plugin
 | `/storycanvas:marks [list\|resolve\|unmark\|export]` | 注釈の一覧・解決・削除・Markdown 出力 |
 | `/storycanvas:pr-comment <PR> [本文]` | PR へコメント投稿（必ず dry-run → 承認の順） |
 | `/storycanvas:operate <指示>` | 自然言語でセルを操作 |
+| `/storycanvas:story <操作>` | story 一覧・選択・作成・variant 追加 |
+| `/storycanvas:export-component <storyId> [形式\|all]` | 10 形式のコンポーネントコードを生成・保存 |
 
-MCP ツールは `mcp__plugin_storycanvas_storycanvas__<ツール名>` の名前で登録されます（`view` / `find` / `capture` / `add_mark` / `marks` / `unmark` / `resolve` / `export` / `pr_comment` / `center_cell` / `focus_cell` / `move_cell` / `add_instances` / `set_filter` / `describe_canvas`）。
+MCP ツールは `mcp__plugin_storycanvas_storycanvas__<ツール名>` の名前で登録されます。既存は `view` / `find` / `capture` / `add_mark` / `marks` / `unmark` / `resolve` / `export` / `pr_comment` / `center_cell` / `focus_cell` / `move_cell` / `add_instances` / `set_filter` / `describe_canvas`、Phase 13 の追加は `stories` / `select_story` / `export_component` / `eval_page` / `capabilities` / `create_story` / `add_story_variant` / `create_component` / `edit_generated_file` / `export_to_files` / `capture_to_file` / `write_file` / `eval_node`（全 29 specs、`mark` 別名を含む）。
 
 ## 注意
 
 - ページ側のツール（`view` / `find` / `capture` / `add_mark` など）はタブが開いていないと実行できません。`page not connected` が出たらタブを確認してください。
+- 書き込み・生成・eval は既定 off です。`STORYCANVAS_ALLOW_WRITE` / `STORYCANVAS_ALLOW_SCAFFOLD` / `STORYCANVAS_ALLOW_CODE_GEN` / `STORYCANVAS_ALLOW_EVAL_PAGE` / `STORYCANVAS_ALLOW_EVAL_NODE` を dev サーバーの環境に設定したときだけ有効になります。
 - `pr_comment` は GitHub へ実際に投稿します。コマンドは dry-run の下書き提示と承認を必ず挟みます。
 - StoryCanvas の AI は操作専用です。物語や文章の生成は行いません。
 

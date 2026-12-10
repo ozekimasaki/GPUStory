@@ -38,25 +38,26 @@ GPU パスは Chrome 157 以降（デスクトップ）で既定動作。非対�
 ## 構成
 
 - `src/canvas/` — gpucanvas への import をここに封じ込めるアダプタ層（v0.7 の API 変動対策）。カメラ補間・snapshotFallback（SnapDOM）・EditorBridge（inspect / edit の切替、marquee）・edits（path 差分・クランプ・localStorage 永続化）
-- `src/stories/` — 独自軽量ストーリー形式（`defineStory`）・CSF アダプタ（`csf.ts`、`*.stories.tsx`）・glob ローダー（HMR 自己 accept）・合成ストレス生成・ノード内ポータル（`StoryPortal.tsx`）
+- `src/stories/` — 独自軽量ストーリー形式（`defineStory`）・CSF アダプタ（`csf.ts`、`*.stories.tsx`）・JSON 仕様の生成 story（`specSource.ts` / `specRender.tsx`、`generated/*.story.json`）・glob ローダー（HMR 自己 accept）・合成ストレス生成・ノード内ポータル（`StoryPortal.tsx`）
 - `src/components/toplayer.tsx` — セル内トップレイヤー部品（`CellDialog` / `CellSheet` / `CellPopover`、バックドロップ含む）
 - `src/matrix/` — 直積展開（variant × theme × width × locale）・宣言寸法による決定論的グリッド・フィルタ
 - `src/shell/` — Toolbar / StatusBar / EmptyState / 計測パネル / MarksPanel / StoryFrame（`data-theme` + `.dark` + `isolation:isolate` + マーク済み backdrop）
 - `src/agent/bridge.ts` — `createAgentView` の view 公開（debounce 800ms）・MCP リクエストのポーリング（500ms）・`createMarks` の描画と注釈の追加 / 削除 / resolved 切替
 - `src/plugins/` — プラグイン API（`types.ts` の `StorycanvasPlugin` / `PluginContext` / `PluginActions`、`registry.ts`、`builtin.tsx` の内蔵 7 プラグイン、`external/*.plugin.tsx` の自動収集）
 - `src/ai/` — AI パネル（`panel.tsx`）・OpenAI 互換クライアント・追加インスタンスの永続化。ツール定義とチャットループは `src/core/` 側にある
-- `src/core/` — ツール定義とハンドラの単一ソース（`tools.ts` の 15 定義 + `mark` 別名）・共有チャットループ（`chat.ts`）・モック応答（`mock.ts`）。ブラウザ / MCP / CLI が同じ定義を読む
-- `vite/` — `storycanvasPlugin()`（baseline + agent + ai の合成）、`/__storycanvas/agent/*` と `/__storycanvas/ai/*` ミドルウェア、`.vrt` / `.agent` / `.marks` の永続化
-- `mcp/server.mjs` — stdio MCP サーバー（`src/core` を読む薄いラッパー、16 specs）。`mcp/runtime.mjs` が Node 側アダプタ、`mcp/node-version.mjs` が Node 22.18 未満を弾く
+- `src/core/` — ツール定義とハンドラの単一ソース（`tools.ts` の 28 定義 + `mark` 別名）・プロトコル版（`protocol.ts`）・共有チャットループ（`chat.ts`）・モック応答（`mock.ts`）。ブラウザ / MCP / CLI が同じ定義を読む
+- `src/scaffold/` — story / variant / component の仕様検証とテンプレート生成（`spec.ts` / `render.ts`。TSX は静的 JSX のみ）
+- `vite/` — `storycanvasPlugin()`（baseline + agent + ai + workspace の合成）、`/__storycanvas/agent/*` と `/__storycanvas/ai/*` ミドルウェア、`vite/workspace.ts` の作成・書き込み・eval API、`vite/flags.ts` の opt-in 旗、`vite/write-guard.ts` のパス検証と原子的書き込み、`.vrt` / `.agent` / `.marks` の永続化
+- `mcp/server.mjs` — stdio MCP サーバー（`src/core` を読む薄いラッパー、29 specs）。`mcp/runtime.mjs` が Node 側アダプタ、`mcp/node-version.mjs` が Node 22.18 未満を弾く
 - `cli/storycanvas.mjs` — 同じコアを叩く CLI（`storycanvas` / `storycanvas-mcp` の bin 2 つ）
 - `claude-plugin/` — Claude Code プラグイン（`.claude-plugin/plugin.json` / `.mcp.json` / `commands/*.md` / 起動口）
 - `storycanvas/` — Qoder プラグイン（`.qoder-plugin/plugin.json` / `.mcp.json` / `skills/storycanvas/SKILL.md` / 起動口）。ディレクトリ名は manifest の `name` に揃えている
 - `src/measure/` — bench（rAF delta fps）・vrt（snapshot→diffImages）・hmr モニタ・レポート
 - `src/components/ui/` — shadcn/ui コピー6種（card / input / badge / alert / checkbox / skeleton）
-- `src/export/` — コンポーネント書き出し（`capture.ts` の DOM → ExportModel、`registry.ts` の形式レジストリ、`adapters/` の 10 形式、`listExportFormats()` / `generateExport()`、`window.__scExport`）
-- `scripts/` — ego lite 経由の検証スクリプト（共通ドライバ `lib/ego-driver.mjs`、起動ラッパー `run-ego.mjs`、各 `verify-*.mjs` / `spike-lod2.mjs`）
+- `src/export/` — コンポーネント書き出し（`capture.ts` の DOM → ExportModel、`registry.ts` の形式レジストリ、`adapters/` の 10 形式、`listExportFormats()` / `generateExport()`、`window.__scExport` の `build` / `registerProvider`）
+- `scripts/` — ego lite 経由の検証スクリプト（共通ドライバ `lib/ego-driver.mjs`、起動ラッパー `run-ego.mjs`、一時サーバー `lib/verify-server.mjs`、各 `verify-*.mjs` / `spike-lod2.mjs`）と Node 単体テスト（`unit/`）
 
-ストーリーは `src/stories/**/*.story.tsx`（ネイティブの `meta`）と `src/stories/**/*.stories.tsx`（CSF）を自動収集する。CSF の対応範囲は Phase 4 を参照。
+ストーリーは `src/stories/**/*.story.tsx`（ネイティブの `meta`）、`src/stories/**/*.stories.tsx`（CSF）、`src/stories/generated/*.story.json`（MCP / CLI が生成する JSON 仕様）を自動収集する。CSF の対応範囲は Phase 4、生成 story は Phase 13 を参照。
 
 ## 検証
 
@@ -644,7 +645,7 @@ Marks パネル（Toolbar「Marks」）で pin / note の追加・削除・resol
 - ページ: `createMarks` で描画（resolved は描かない）。追加時の対象は選択中の要素、無選択ならビュー中央
 - MCP: `mark` / `marks` / `unmark` / `resolve` / `export` / `pr_comment` が同じ REST を叩き、ページへ `mark:add` / `mark:remove` を enqueue して描画を同期する
 
-### MCP 追加ツール（現行 9 tools）
+### MCP 追加ツール（Phase 10 時点 9 tools）
 
 | tool | 入力 | 動作 |
 |---|---|---|
@@ -717,9 +718,9 @@ AI 操作機能を MCP / CLI / Claude プラグイン / Qoder プラグイン / 
 
 ### 共通コア
 
-- `src/core/tools.ts` — ツール定義 15 件（page scope 10 / server scope 5）+ `mark` 別名（`add_mark` のエイリアス）。`TOOLS` / `ALIASES` / `toolByName` / `aiToolSpecs()` / `mcpToolSpecs()` / `dispatch(name, args, env)` を公開する
-  - page scope（`view` / `find` / `capture` / `add_mark` / `center_cell` / `focus_cell` / `move_cell` / `add_instances` / `set_filter` / `describe_canvas`）は `PageCaps { ctx, agent? }` を受け、ブラウザ内の `PluginContext` で動く
-  - server scope（`marks` / `unmark` / `resolve` / `export` / `pr_comment`）は `ServerCaps`（HTTP + `requestPage` + `gh` spawn）を受け、dev サーバー側だけで動く
+- `src/core/tools.ts` — ツール定義 28 件（page scope 14 / server scope 14）+ `mark` 別名（`add_mark` のエイリアス）。`TOOLS` / `ALIASES` / `toolByName` / `aiToolSpecs()` / `mcpToolSpecs()` / `dispatch(name, args, env)` を公開する
+  - page scope（`view` / `find` / `capture` / `add_mark` / `center_cell` / `focus_cell` / `move_cell` / `add_instances` / `set_filter` / `describe_canvas` / `stories` / `select_story` / `export_component` / `eval_page`）は `PageCaps { ctx, agent?, export?, eval? }` を受け、ブラウザ内の `PluginContext` で動く
+  - server scope（`marks` / `unmark` / `resolve` / `export` / `pr_comment` / `capabilities` / `create_story` / `add_story_variant` / `create_component` / `edit_generated_file` / `export_to_files` / `capture_to_file` / `write_file` / `eval_node`）は `ServerCaps`（HTTP + `requestPage` + `gh` spawn）を受け、dev サーバー側だけで動く
 - `src/core/chat.ts` — システムプロンプト・コンテキスト要約・2 ラウンドのツール実行ループ。ブラウザの AI パネルと CLI の `ai chat` が同じループを使う
 - `src/core/mock.ts` — 未設定時のモック応答（`src/ai/mock.ts` から移動）
 - 消した二重管理: `src/ai/tools.ts`（7 定義）、`src/ai/mock.ts`、`vite/ai.ts` のローカル `ToolSpec`、`mcp/server.mjs` の手書きスキーマ 9 件
@@ -815,6 +816,97 @@ Toolbar「Export」（7 つ目の内蔵プラグイン `src/shell/ExportPanel.ts
 ### 検証（`npm run verify:export`）
 
 `scripts/fixtures/export-model.json` から 10 形式を生成し、上表のパーサで構文検証する。出力先は `--out` / `SC_EXPORT_OUT`、未指定なら `$TMPDIR/storycanvas-export-verify`（`report.json` / `report.md` と各形式の生成物）。2026-12-10 の実行で 10/10 合格（失敗時は exit 1）。Exact は `CONTRACT_SYNTAX_CHECK` に expo/exact の `contract-syntax-check` を指定すると `parse_source_all` まで通す（指定が無い場合は `contract-vocab.ts` との語彙検査のみ）。構文の根拠は expo/exact `@32f7aa21` の `contract/lower/src/tags.rs:485`（`press=action("x")` を受理）と語彙表。
+
+## Phase 13（2026-12-10）: 作成・選択・書き出し・eval を MCP から到達可能にする
+
+これまでの MCP / CLI は「表示中のキャンバスを操作する」経路だった。Phase 13 で、story / variant / component の作成、story の一覧・選択、10 形式の書き出し、ファイル出力、任意 JS 実行を同じコアに追加した。危険操作は既定 off で、dev サーバーのミドルウェアだけが旗を判定する。
+
+### 追加ツール（13 件。既存 16 specs の後ろに追加し、name / description / schema / 順序は不変）
+
+| tool | scope | 入力（主なもの） | 動作 |
+|---|---|---|---|
+| `stories` | page | `storyId?`, `includeRendered?` | 登録済み story の要約・描画数・インスタンス数を返す |
+| `select_story` | page | `storyId`, `variantId?`, `theme?`, `width?`, `locale?` | 一致するセルを選択（`variant#` も基底 ID で照合） |
+| `export_component` | page | `storyId`, `formatId?`, `formats?`, `all?` | live DOM から ExportModel を組み、10 形式のコードを返す（4MB 上限） |
+| `eval_page` | page | `code`, `timeoutMs?` | ページ内で AsyncFunction 実行（100–30000 ms） |
+| `capabilities` | server | `refresh?` | 旗・許可ルート・export 先・ページ能力・ツール一覧を返す |
+| `create_story` | server | `spec`, `mode` (`json`\|`tsx`), `dryRun?`, `reload?`, `waitMs?`, `mount?` | story を生成して登録を待ち、必要なら 1 セルをマウント |
+| `add_story_variant` | server | `storyId`, `variant` | 既存 story に variant を追加（JSON / TSX） |
+| `create_component` | server | `spec`, `dryRun?` | `src/components/generated/` にコンポーネントを作成 |
+| `edit_generated_file` | server | `path`, `content`, `dryRun?` | 生成ファイル（`@generated` / JSON 仕様）を全書換 |
+| `export_to_files` | server | `storyId`, `formatId?`/`formats?`/`all?`, `outDir?`, `overwrite?` | `export_component` の結果をプロジェクト内へ保存 |
+| `capture_to_file` | server | `target`, `scale?`, `path?` | ページ撮影を PNG として保存（既定 `out/captures/`） |
+| `write_file` | server | `path`, `content`, `encoding?`, `overwrite?` | 許可ルート配下へ書き込み（既定 overwrite:false） |
+| `eval_node` | server | `code`, `timeoutMs?` | worker で JS 実行（timeout で terminate） |
+
+MCP の `tools/list` は 16 → 29 specs（28 定義 + `mark` 別名）。CLI には `stories` / `select-story` / `create-story` / `add-variant` / `create-component` / `export-component` / `write-file` / `eval` / `capabilities` を追加した。Claude プラグインには `/storycanvas:story` と `/storycanvas:export-component` を追加した。
+
+### 生成 story の形
+
+既定は JSON 仕様（`mode: "json"`）。安全側で、DOM はタグ・属性・テキスト・スタイルだけの静的マークアップに限定する。
+
+```json
+{
+  "id": "checkout-card",
+  "title": "Checkout Card",
+  "tags": ["generated"],
+  "height": 180,
+  "markup": { "tag": "div", "className": "card", "children": [{ "tag": "strong", "text": "合計" }] },
+  "variants": [{ "id": "default", "label": "Default" }]
+}
+```
+
+- `validateStorySpec` が id（`[a-z0-9-]`）・タグ許可リスト・`on*` イベント・`javascript:` URL・ノード数上限を検査する
+- 書き込み先は `src/stories/generated/`（story）と `src/components/generated/`（component）に固定。パスは `vite/write-guard.ts` が絶対パス・`..`・許可ルート外・拒否セグメント・拡張子・symlink を弾き、一時ファイル + rename で書く
+- `mode: "tsx"` は `STORYCANVAS_ALLOW_CODE_GEN=1` が必要。静的 JSX のみを esbuild で構文検査し、`@generated` ヘッダーを付ける
+- 書き込み後は `server.hot.send({type:'full-reload'})` と glob ホスト（`loader.ts` / `specSource.ts` / `csf.ts`）の明示 invalidate で登録する。`create_story` は `waitMs` まで登録をポーリングし、`registered` を返す
+
+### 旗（既定はすべて off）
+
+| 環境変数 | 既定 | 有効にする操作 |
+|---|---|---|
+| `STORYCANVAS_ALLOW_WRITE` | off | 許可ルートへの書き込み、`export_to_files`、`capture_to_file` |
+| `STORYCANVAS_ALLOW_SCAFFOLD` | off | `create_story` / `add_story_variant` / `create_component`（JSON） |
+| `STORYCANVAS_ALLOW_CODE_GEN` | off | TSX 生成、`edit_generated_file` の実書き込み（dryRun は可） |
+| `STORYCANVAS_ALLOW_EVAL_PAGE` | off | `eval_page` |
+| `STORYCANVAS_ALLOW_EVAL_NODE` | off | `eval_node` |
+
+`STORYCANVAS_WRITE_ROOTS`（既定 `src/stories/generated,src/components/generated,out`）、`STORYCANVAS_EXPORT_DIR`（既定 `out/exports`）、`STORYCANVAS_ALLOW_ORIGINS`、`STORYCANVAS_AUDIT` も `.env.example` に記載した。同一ホストからの request は常に許可し、Origin が異なる場合だけ拒否する。
+
+### 安全上の線引き
+
+- **旗はミドルウェアで強制する**。ツール側の `dryRun` 既定 true は事故防止であって認可ではない。旗が無ければ 403 で、必要な環境変数名を返す
+- **eval は sandbox ではない**。`eval_page` はページ権限、`eval_node` は dev サーバー権限で動く。`eval_node` は worker で分離し timeout で terminate するが、ファイルシステムへのアクセスは制限しない
+- **ページ能力は fail closed**。起動時に `protocol: 2` を advertise し、古い protocol のページとは 409 で切り離す。`hasExportBuild` 等の能力が無ければ該当ツールは失敗する
+- **生成物は git に入れない**。`/out/` と `/.storycanvas/` を `.gitignore` に追加した。検証スクリプトは `finally` で生成ファイルを削除する
+
+### 検証
+
+```sh
+npm run test:unit            # scaffold / write-guard の単体
+npm run verify:capabilities  # 旗 off・プロトコル・ツール一覧
+npm run verify:authoring     # 作成・登録・variant・マウント・選択・書き出し・書き込み
+npm run verify:eval          # page / node eval とタイムアウト
+npm run verify:export        # 10 形式の構文
+npm run verify:export-ui     # UI の書き出しパネル
+npm run verify:mcp           # 既存 MCP 回帰
+```
+
+`scripts/lib/verify-server.mjs` が各検証用に独立した Vite dev サーバーを起動し、egolite のページを接続する。実 Node のパスを `opts.node` として渡す（ego の `process.execPath` は Vite を起動できない）。2026-12-10 の結果は下表。
+
+| 検証 | 結果 |
+|---|---|
+| `verify:capabilities` | 旗 off の 403、旧 protocol 409、異 Origin 403、29 specs（一意）、page kinds に eval、export build あり |
+| `verify:authoring` | 15 項目すべて true（dryRun 非書込 / 作成後 registered / variant HMR / 1 セル mount / select / CODE_GEN off 拒否 / TSX 拒否 / 不正 id 拒否 / 10 形式書き出し / overwrite 拒否 / edit dryRun 非変更） |
+| `verify:eval` | 6 項目すべて true（page 42 / page timeout / node 1+2 / node timeout / 書き込みは ALLOW_WRITE で拒否） |
+| `test:unit` | 10 / 10 pass |
+| `tsc` / `build` / `verify:mcp` / `verify:export` / `verify:export-ui` / `npm pack --dry-run` | すべて exit 0（生成物・モデル・シークレットの混入なし） |
+
+既知の限界:
+
+- eval は信頼できるローカル開発者向けの機能で、多層防御や権限分離は無い。公開ネットワークや本番ビルドでは旗を有効にしない
+- 生成 story は静的マークアップのみ。動的ロジック・イベントハンドラ・条件分岐は書けない（TSX も静的 JSX に限定）
+- `export_component` / `export_to_files` はキャンバスに描画済みのセルが必要（live DOM キャプチャ）。未描画の variant は `note` 付きで tree 無しになる
 
 ## 既知の制約
 

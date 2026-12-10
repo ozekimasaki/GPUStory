@@ -1,6 +1,8 @@
 import type { AgentElement, Point, Rect } from '../canvas/adapter.ts';
 import type { PluginContext } from '../plugins/types.ts';
 import type { AgentRequest, AgentResult, AgentViewPayload, MarkRecord } from '../../vite/agent.ts';
+import type { ExportFile, ExportModel } from '../export/types.ts';
+import type { ExportFormatInfo } from '../export/index.ts';
 
 export interface ToolSchema {
   type: 'object';
@@ -34,6 +36,28 @@ export interface PageCaps {
   ctx: PluginContext;
   /** agent view を使うツール（view / find / capture / add_mark の target 解決）に必要。 */
   agent?: AgentCaps;
+  /** export_component 用。App が window.__scExport へ provider を登録したときだけ存在する。 */
+  export?: ExportHook;
+  /** eval_page 用。 */
+  eval?: EvalCaps;
+}
+
+export interface ExportHook {
+  build(storyId: string): ExportModel;
+  formats(): ExportFormatInfo[];
+  generate(model: ExportModel, formatId: string): ExportFile[];
+}
+
+export interface EvalOutcome {
+  ok: boolean;
+  value?: string;
+  logs?: unknown[];
+  error?: string;
+  durationMs?: number;
+}
+
+export interface EvalCaps {
+  run(code: string, timeoutMs: number): Promise<EvalOutcome>;
 }
 
 export interface AgentCaps {
@@ -182,8 +206,52 @@ function serverTool(def: ServerTool): ServerTool {
   return def;
 }
 
+/** ページ側ツールをサーバーから転送して呼ぶ（失敗は ToolResult として返す）。 */
+async function pageCall(caps: ServerCaps, name: string, args: Record<string, unknown>): Promise<ToolResult> {
+  try {
+    const r = await caps.requestPage({ id: caps.newId(), kind: 'tool', name, arguments: args });
+    if (r.result) return r.result as ToolResult;
+    return fail(r.error ?? 'page error');
+  } catch (e) {
+    return fail(String(e instanceof Error ? e.message : e));
+  }
+}
+
+function httpFail(r: HttpResult): ToolResult {
+  const err = (r.body as { error?: unknown } | null)?.error;
+  return fail(typeof err === 'string' && err ? err : `dev server: HTTP ${r.status}`);
+}
+
+/** アダプタが返す相対パスを、区切りごとに許可文字だけへ正規化する。 */
+function safeRelPath(input: string): string | null {
+  const parts = input.replace(/\\/g, '/').split('/').filter((p) => p !== '' && p !== '.');
+  if (parts.length === 0) return null;
+  if (parts.some((p) => p === '..' || !/^[A-Za-z0-9._-]{1,120}$/.test(p))) return null;
+  return parts.join('/');
+}
+
+const SAFE_SEGMENT = /^[A-Za-z0-9._-]{1,120}$/;
+
+/** 生成ストーリーが registry に載るまで（HMR 反映）待つ。 */
+async function waitForStory(caps: ServerCaps, storyId: string, waitMs: number): Promise<boolean> {
+  const deadline = Date.now() + Math.max(0, waitMs);
+  for (;;) {
+    const r = await pageCall(caps, 'stories', { storyId, includeRendered: false });
+    if (r.ok) {
+      try {
+        const parsed = JSON.parse(r.text) as { stories?: { id?: string }[] };
+        if (parsed.stories?.some((s) => s.id === storyId)) return true;
+      } catch {
+        // 続けて再試行
+      }
+    }
+    if (Date.now() >= deadline) return false;
+    await new Promise((resolve) => setTimeout(resolve, 300));
+  }
+}
+
 /** すべての経路（MCP / CLI / ブラウザ AI）が共有する唯一のツール定義。 */
-export const TOOLS: ToolDef[] = [
+const BASE_TOOLS: ToolDef[] = [
   pageTool({
     name: 'center_cell',
     description: '選択中（または key 指定）のセルをキャンバス全体の中央へ移動する。',
@@ -261,19 +329,29 @@ export const TOOLS: ToolDef[] = [
     ai: true,
     run(args, caps) {
       const { ctx } = caps;
+      const storyIdArg = str(args.storyId);
+      const summary = storyIdArg ? ctx.stories.find((s) => s.id === storyIdArg) : undefined;
+      if (storyIdArg && !summary) return fail(`story ${storyIdArg} が見つかりません`);
       const inst = ctx.layout.instances.find((i) => i.key === ctx.selectionKey) ?? ctx.layout.instances[0];
-      if (!inst) return fail('表示中のセルがありません');
+      // 空キャンバスでは storyId 指定があれば story の既定値から組み立てる（生成ストーリーの初期配置用）。
+      if (!inst && !summary) return fail('表示中のセルがありません（storyId を指定してください）');
+      const storyId = summary?.id ?? inst!.storyId;
+      const variantId = (str(args.variantId) || inst?.variantId || summary?.variants[0]?.id || '').split('#')[0];
+      if (!variantId) return fail('variantId を特定できません');
+      const theme = args.theme === 'light' || args.theme === 'dark' ? args.theme : (inst?.theme ?? 'light');
+      const width = num(args.width, inst?.width ?? summary?.widths?.[0] ?? 375);
+      const locale = str(args.locale) || inst?.locale || summary?.locales?.[0] || 'ja';
       const count = Math.min(10, Math.max(1, Math.round(num(args.count, 2))));
       const added = ctx.actions.addExtraInstances({
-        storyId: str(args.storyId) || inst.storyId,
-        variantId: (str(args.variantId) || inst.variantId).split('#')[0],
-        theme: args.theme === 'light' || args.theme === 'dark' ? args.theme : inst.theme,
-        width: num(args.width, inst.width),
-        locale: str(args.locale) || inst.locale,
+        storyId,
+        variantId,
+        theme,
+        width,
+        locale,
         count,
       });
       if (added === 0) return fail('対象の story / variant が見つかりません');
-      return done(`${added} セルを追加（${str(args.theme) || inst.theme}）`);
+      return done(`${added} セルを追加（${storyId} ${variantId} ${theme} ${width} ${locale}）`);
     },
   }),
   pageTool({
@@ -494,6 +572,492 @@ export const TOOLS: ToolDef[] = [
   }),
 ];
 
+/** Phase 13 で追加した作成・書き出し・eval。MCP の既存 16 specs の後ろへ並べる。 */
+const AUTHORING_TOOLS: ToolDef[] = [
+  pageTool({
+    name: 'stories',
+    description:
+      '登録済みストーリーの一覧（id・variant・対応 theme/width/locale・高さ・キャンバス上の描画数）を返す。読み取り専用。storyId で 1 件に絞れる。',
+    parameters: {
+      type: 'object',
+      properties: {
+        storyId: { type: 'string', description: '指定時はその story だけ返す' },
+        includeRendered: { type: 'boolean', description: 'false でキャンバス上の key 一覧を省略（既定 true）' },
+      },
+    },
+    scope: 'page',
+    ai: true,
+    run(args, caps) {
+      const { ctx } = caps;
+      const only = str(args.storyId);
+      const includeRendered = args.includeRendered !== false;
+      const rendered = new Map<string, string[]>();
+      for (const inst of ctx.layout.instances) {
+        const list = rendered.get(inst.storyId);
+        if (list) list.push(inst.key);
+        else rendered.set(inst.storyId, [inst.key]);
+      }
+      const list = ctx.stories.filter((s) => !only || s.id === only);
+      const stories = list.map((s) => {
+        const keys = rendered.get(s.id) ?? [];
+        return {
+          ...s,
+          renderedCount: keys.length,
+          ...(includeRendered ? { renderedKeys: keys } : {}),
+        };
+      });
+      return done(
+        JSON.stringify({ total: list.length, instances: ctx.layout.instances.length, stories }),
+        `stories: ${list.length} 件 / セル ${ctx.layout.instances.length}`,
+      );
+    },
+  }),
+  pageTool({
+    name: 'select_story',
+    description: 'story（必要なら variant / theme / width / locale で絞り込み）に一致するキャンバスセルを選択する。',
+    parameters: {
+      type: 'object',
+      properties: {
+        storyId: { type: 'string' },
+        variantId: { type: 'string', description: 'AI 追加セルは base の variantId で一致する' },
+        theme: { type: 'string', enum: ['light', 'dark'] },
+        width: { type: 'number' },
+        locale: { type: 'string' },
+      },
+      required: ['storyId'],
+    },
+    scope: 'page',
+    ai: true,
+    run(args, caps) {
+      const { ctx } = caps;
+      const storyId = str(args.storyId);
+      if (!storyId) return fail('storyId が必要です');
+      const variantId = str(args.variantId);
+      const theme = args.theme === 'light' || args.theme === 'dark' ? args.theme : '';
+      const width = typeof args.width === 'number' ? args.width : null;
+      const locale = str(args.locale);
+      const keys = ctx.layout.instances
+        .filter(
+          (i) =>
+            i.storyId === storyId &&
+            (!variantId || i.variantId === variantId || i.variantId.startsWith(`${variantId}#`)) &&
+            (!theme || i.theme === theme) &&
+            (width === null || i.width === width) &&
+            (!locale || i.locale === locale),
+        )
+        .map((i) => i.key);
+      if (keys.length === 0) return fail(`${storyId} に一致するセルがありません`);
+      const selected = ctx.actions.selectKeys(keys);
+      return done(JSON.stringify({ storyId, selected, keys }), `${selected} セルを選択`);
+    },
+  }),
+  pageTool({
+    name: 'export_component',
+    description:
+      'ストーリーを live DOM から捕捉し、指定形式（既定 react）のコンポーネントファイルを返す。ファイル書き込みはしない。all:true で全 10 形式。',
+    parameters: {
+      type: 'object',
+      properties: {
+        storyId: { type: 'string' },
+        formatId: { type: 'string', description: '単一形式。省略時 react' },
+        formats: { type: 'array', items: { type: 'string' } },
+        all: { type: 'boolean', description: 'true なら登録済み全形式' },
+      },
+      required: ['storyId'],
+    },
+    scope: 'page',
+    ai: true,
+    run(args, caps) {
+      const storyId = str(args.storyId);
+      if (!storyId) return fail('storyId が必要です');
+      const hook = caps.export;
+      if (!hook) return fail('export は利用できません（ページの export provider が未登録です）');
+      let model: ExportModel;
+      try {
+        model = hook.build(storyId);
+      } catch (e) {
+        return fail(`export model を構築できません: ${String(e instanceof Error ? e.message : e)}`);
+      }
+      const available = hook.formats();
+      const known = new Set(available.map((f) => f.id));
+      const requested = args.all === true
+        ? available.map((f) => f.id)
+        : Array.isArray(args.formats)
+          ? args.formats.filter((v): v is string => typeof v === 'string')
+          : [str(args.formatId, 'react')];
+      const unknown = requested.filter((id) => !known.has(id));
+      if (unknown.length > 0) return fail(`未登録の形式: ${unknown.join(', ')}（利用可能: ${available.map((f) => f.id).join(', ')}）`);
+      const output: { formatId: string; files: ExportFile[] }[] = [];
+      let bytes = 0;
+      try {
+        for (const id of requested) {
+          const files = hook.generate(model, id);
+          bytes += files.reduce((a, f) => a + f.content.length, 0);
+          output.push({ formatId: id, files });
+        }
+      } catch (e) {
+        return fail(`export 生成に失敗: ${String(e instanceof Error ? e.message : e)}`);
+      }
+      if (bytes > 4 * 1024 * 1024) return fail(`出力が大きすぎます（${bytes} 文字）。形式を絞ってください`);
+      return done(
+        JSON.stringify({
+          storyId: model.storyId,
+          componentName: model.componentName,
+          formats: available,
+          notes: model.notes,
+          output,
+        }),
+        `export: ${requested.join(',')}（${output.reduce((a, o) => a + o.files.length, 0)} ファイル）`,
+      );
+    },
+  }),
+  pageTool({
+    name: 'eval_page',
+    description:
+      'ページ（ブラウザ）で任意の JS を AsyncFunction として実行する。STORYCANVAS_ALLOW_EVAL_PAGE=1 と接続中ページの対応が必要。サンドボックスではない。',
+    parameters: {
+      type: 'object',
+      properties: {
+        code: { type: 'string', description: 'AsyncFunction の本体。return した値が JSON で返る' },
+        timeoutMs: { type: 'number', description: '100〜30000（既定 5000）' },
+      },
+      required: ['code'],
+    },
+    scope: 'page',
+    ai: true,
+    async run(args, caps) {
+      const code = str(args.code);
+      if (!code) return fail('code が必要です');
+      if (!caps.eval) return fail('eval_page は利用できません（ページが eval に対応していません）');
+      const timeout = Math.min(30000, Math.max(100, Math.round(num(args.timeoutMs, 5000))));
+      const out = await caps.eval.run(code, timeout);
+      return out.ok ? done(JSON.stringify(out), 'eval_page: ok') : fail(JSON.stringify(out));
+    },
+  }),
+  serverTool({
+    name: 'capabilities',
+    description: 'dev サーバーの能力（フラグ・書込ルート・export 先・接続ページの対応 kind）を返す。読み取り専用。',
+    parameters: { type: 'object', properties: {} },
+    scope: 'server',
+    ai: true,
+    async run(_args, caps) {
+      const r = await caps.get('/capabilities');
+      if (r.status !== 200) return httpFail(r);
+      const body = r.body as { server?: Record<string, unknown>; page?: { kinds?: string[] } | null } | null;
+      const on = Object.entries(body?.server ?? {})
+        .filter(([, v]) => v === true)
+        .map(([k]) => k);
+      const pageKinds = body?.page?.kinds ?? [];
+      return done(
+        JSON.stringify(r.body),
+        `capabilities: server=${on.join(',') || 'none'} page=${pageKinds.join(',') || '未接続'}`,
+      );
+    },
+  }),
+  serverTool({
+    name: 'create_story',
+    description:
+      'ストーリーを新規作成する（既定は JSON spec + 汎用レンダラ、tsx は STORYCANVAS_ALLOW_SCAFFOLD=1 と ALLOW_CODE_GEN=1 が必要）。既定 dryRun。書込後は HMR 反映を待ち、mount:true でキャンバスへ配置する。',
+    parameters: {
+      type: 'object',
+      properties: {
+        spec: { type: 'object', description: 'StorySpecInput（id は gen- 始まり、variants[].markup は許可タグのみ）' },
+        mode: { type: 'string', enum: ['json', 'tsx'], description: '既定 json' },
+        overwrite: { type: 'boolean' },
+        dryRun: { type: 'boolean', description: '既定 true。false のときだけ書き込む' },
+        reload: { type: 'boolean', description: '書込後に full reload する（既定 true）' },
+        waitMs: { type: 'number', description: '反映待ちの上限（既定 2500、最大 15000）' },
+        mount: { type: 'boolean', description: '反映後に最初の variant をキャンバスへ追加する' },
+        mountCount: { type: 'number', description: 'mount 時のセル数（1〜10）' },
+      },
+      required: ['spec'],
+    },
+    scope: 'server',
+    ai: true,
+    async run(args, caps) {
+      const spec = args.spec;
+      if (!spec || typeof spec !== 'object') return fail('spec（object）が必要です');
+      const mode = args.mode === 'tsx' ? 'tsx' : 'json';
+      const dryRun = args.dryRun !== false;
+      const r = await caps.post('/scaffold/story', {
+        spec,
+        mode,
+        overwrite: args.overwrite === true,
+        dryRun,
+        reload: args.reload !== false,
+      });
+      if (r.status !== 200) return httpFail(r);
+      const body = r.body as { storyId?: string; path?: string } | null;
+      if (dryRun) return done(JSON.stringify(body), 'create_story: dryRun（書き込みなし）');
+      const storyId = typeof body?.storyId === 'string' ? body.storyId : '';
+      const waitMs = Math.min(15000, Math.max(0, Math.round(num(args.waitMs, 2500))));
+      const registered = storyId && waitMs > 0 ? await waitForStory(caps, storyId, waitMs) : false;
+      let mounted = 0;
+      let mountError: string | undefined;
+      if (args.mount === true && registered) {
+        const variant = (spec as { variants?: { id?: string }[] }).variants?.[0]?.id;
+        const count = Math.min(10, Math.max(1, Math.round(num(args.mountCount, 1))));
+        const placed = await pageCall(caps, 'add_instances', { storyId, variantId: variant, count });
+        if (placed.ok) mounted = count;
+        else mountError = placed.text;
+      }
+      return done(
+        JSON.stringify({ ...body, registered, mounted, ...(mountError ? { mountError } : {}) }),
+        `create_story: ${body?.path ?? storyId}${registered ? '（反映済み）' : '（反映待ち）'}`,
+      );
+    },
+  }),
+  serverTool({
+    name: 'add_story_variant',
+    description:
+      '既存の生成ストーリーへ variant を追加する。JSON は spec を検証して再生成、tsx はマーカー間に挿入し構文チェックする。既定 dryRun。',
+    parameters: {
+      type: 'object',
+      properties: {
+        storyId: { type: 'string' },
+        variant: { type: 'object', description: 'StoryVariantInput（tsx では markup 必須）' },
+        dryRun: { type: 'boolean', description: '既定 true' },
+        reload: { type: 'boolean', description: '既定 true' },
+      },
+      required: ['storyId', 'variant'],
+    },
+    scope: 'server',
+    ai: true,
+    async run(args, caps) {
+      const storyId = str(args.storyId);
+      const variant = args.variant;
+      if (!storyId) return fail('storyId が必要です');
+      if (!variant || typeof variant !== 'object') return fail('variant（object）が必要です');
+      const dryRun = args.dryRun !== false;
+      const r = await caps.post('/scaffold/variant', {
+        storyId,
+        variant,
+        dryRun,
+        reload: args.reload !== false,
+      });
+      if (r.status !== 200) return httpFail(r);
+      return done(JSON.stringify(r.body), `add_story_variant: ${storyId}${dryRun ? '（dryRun）' : ''}`);
+    },
+  }),
+  serverTool({
+    name: 'create_component',
+    description:
+      'React コンポーネントを生成する（STORYCANVAS_ALLOW_WRITE=1 + ALLOW_SCAFFOLD=1 + ALLOW_CODE_GEN=1）。許可 import と静的 JSX のみ。既定 dryRun。',
+    parameters: {
+      type: 'object',
+      properties: {
+        spec: { type: 'object', description: 'ComponentSpecInput（name は PascalCase）' },
+        overwrite: { type: 'boolean' },
+        dryRun: { type: 'boolean', description: '既定 true' },
+        reload: { type: 'boolean', description: '既定 true' },
+      },
+      required: ['spec'],
+    },
+    scope: 'server',
+    ai: true,
+    async run(args, caps) {
+      const spec = args.spec;
+      if (!spec || typeof spec !== 'object') return fail('spec（object）が必要です');
+      const dryRun = args.dryRun !== false;
+      const r = await caps.post('/scaffold/component', {
+        spec,
+        overwrite: args.overwrite === true,
+        dryRun,
+        reload: args.reload !== false,
+      });
+      if (r.status !== 200) return httpFail(r);
+      return done(JSON.stringify(r.body), 'create_component: ok');
+    },
+  }),
+  serverTool({
+    name: 'edit_generated_file',
+    description:
+      '生成済みファイル（generated ディレクトリ配下の @generated 付き）の内容を置き換える。全書換のみ。既定 dryRun。危険操作のため既定 off。',
+    parameters: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'プロジェクト相対パス' },
+        content: { type: 'string' },
+        encoding: { type: 'string', enum: ['utf8', 'base64'], description: '既定 utf8' },
+        dryRun: { type: 'boolean', description: '既定 true' },
+      },
+      required: ['path', 'content'],
+    },
+    scope: 'server',
+    ai: true,
+    async run(args, caps) {
+      const path = str(args.path);
+      if (!path) return fail('path が必要です');
+      if (typeof args.content !== 'string') return fail('content（string）が必要です');
+      const r = await caps.post('/files/write', {
+        path,
+        content: args.content,
+        encoding: args.encoding === 'base64' ? 'base64' : 'utf8',
+        overwrite: true,
+        requireGenerated: true,
+        dryRun: args.dryRun !== false,
+      });
+      if (r.status !== 200) return httpFail(r);
+      return done(JSON.stringify(r.body), `edit_generated_file: ${path}`);
+    },
+  }),
+  serverTool({
+    name: 'export_to_files',
+    description:
+      'export_component の結果をプロジェクト内（既定 out/exports/<story>/<format>/）へ書き出す。書込許可が必要。既定 overwrite:false。',
+    parameters: {
+      type: 'object',
+      properties: {
+        storyId: { type: 'string' },
+        formatId: { type: 'string' },
+        formats: { type: 'array', items: { type: 'string' } },
+        all: { type: 'boolean' },
+        outDir: { type: 'string', description: '書き出し先ディレクトリ（許可ルート配下）' },
+        overwrite: { type: 'boolean', description: '既定 false' },
+      },
+      required: ['storyId'],
+    },
+    scope: 'server',
+    ai: true,
+    async run(args, caps) {
+      const storyId = str(args.storyId);
+      if (!storyId) return fail('storyId が必要です');
+      const page = await pageCall(caps, 'export_component', {
+        storyId,
+        ...(args.all === true ? { all: true } : {}),
+        ...(Array.isArray(args.formats) ? { formats: args.formats } : {}),
+        ...(typeof args.formatId === 'string' ? { formatId: args.formatId } : {}),
+      });
+      if (!page.ok) return page;
+      let parsed: { output?: { formatId: string; files: ExportFile[] }[] };
+      try {
+        parsed = JSON.parse(page.text) as typeof parsed;
+      } catch {
+        return fail('export_component の出力を解釈できません');
+      }
+      let base = str(args.outDir);
+      if (!base) {
+        const cap = await caps.get('/capabilities');
+        const dir = (cap.body as { server?: { exportDir?: unknown } } | null)?.server?.exportDir;
+        base = typeof dir === 'string' && dir ? dir : 'out/exports';
+      }
+      if (!SAFE_SEGMENT.test(storyId)) return fail(`storyId をパスに使えません: ${storyId}`);
+      const root = `${base.replace(/\/+$/, '')}/${storyId}`;
+      const written: { formatId: string; path: string; bytes: number }[] = [];
+      for (const out of parsed.output ?? []) {
+        if (!SAFE_SEGMENT.test(out.formatId)) return fail(`formatId をパスに使えません: ${out.formatId}`);
+        for (const file of out.files) {
+          const rel = safeRelPath(file.path);
+          if (!rel) return fail(`出力パスが不正です: ${file.path}`);
+          const path = `${root}/${out.formatId}/${rel}`;
+          const r = await caps.post('/files/write', {
+            path,
+            content: file.content,
+            encoding: 'utf8',
+            overwrite: args.overwrite === true,
+          });
+          if (r.status !== 200) return httpFail(r);
+          written.push({ formatId: out.formatId, path, bytes: file.content.length });
+        }
+      }
+      return done(
+        JSON.stringify({ storyId, outDir: root, files: written }),
+        `export_to_files: ${written.length} ファイル → ${root}`,
+      );
+    },
+  }),
+  serverTool({
+    name: 'capture_to_file',
+    description: 'capture と同じ PNG を作り、プロジェクト内へファイル保存する。既定は out/captures/。書込許可が必要。',
+    parameters: {
+      type: 'object',
+      properties: {
+        target: { type: 'string', description: '要素 id または "view"' },
+        scale: { type: 'number' },
+        out: { type: 'string', description: 'ファイルパス（既定 out/captures/<target>-<timestamp>.png）' },
+        overwrite: { type: 'boolean', description: '既定 false' },
+      },
+      required: ['target'],
+    },
+    scope: 'server',
+    ai: true,
+    async run(args, caps) {
+      const target = str(args.target);
+      if (!target) return fail('target が必要です');
+      const page = await pageCall(caps, 'capture', { target, scale: num(args.scale, 1) });
+      if (!page.ok) return page;
+      if (!page.image) return fail('capture に画像が含まれていません');
+      const safeTarget = SAFE_SEGMENT.test(target) ? target : 'element';
+      const path = str(args.out) || `out/captures/${safeTarget}-${Date.now()}.png`;
+      const r = await caps.post('/files/write', {
+        path,
+        content: page.image.pngBase64,
+        encoding: 'base64',
+        overwrite: args.overwrite === true,
+      });
+      if (r.status !== 200) return httpFail(r);
+      return done(JSON.stringify({ ...(r.body as object), width: page.image.width, height: page.image.height }), `保存: ${path}`);
+    },
+  }),
+  serverTool({
+    name: 'write_file',
+    description:
+      '許可ルート（既定 src/stories/generated, src/components/generated, out）配下へファイルを書く。STORYCANVAS_ALLOW_WRITE=1 が必要。シンボリックリンク・.. は拒否。',
+    parameters: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'プロジェクト相対パス（拡張子必須）' },
+        content: { type: 'string' },
+        encoding: { type: 'string', enum: ['utf8', 'base64'], description: '既定 utf8' },
+        overwrite: { type: 'boolean', description: '既定 false' },
+      },
+      required: ['path', 'content'],
+    },
+    scope: 'server',
+    ai: true,
+    async run(args, caps) {
+      const path = str(args.path);
+      if (!path) return fail('path が必要です');
+      if (typeof args.content !== 'string') return fail('content（string）が必要です');
+      const r = await caps.post('/files/write', {
+        path,
+        content: args.content,
+        encoding: args.encoding === 'base64' ? 'base64' : 'utf8',
+        overwrite: args.overwrite === true,
+      });
+      if (r.status !== 200) return httpFail(r);
+      return done(JSON.stringify(r.body), `write_file: ${path}`);
+    },
+  }),
+  serverTool({
+    name: 'eval_node',
+    description:
+      'dev サーバーの worker_threads で任意の Node JS を実行する。STORYCANVAS_ALLOW_EVAL_NODE=1 が必要。サンドボックスではない。既定 5 秒でタイムアウト。',
+    parameters: {
+      type: 'object',
+      properties: {
+        code: { type: 'string', description: 'CommonJS 風のコード。最後の式または return の値が返る' },
+        timeoutMs: { type: 'number', description: '1000〜30000（既定 5000）' },
+      },
+      required: ['code'],
+    },
+    scope: 'server',
+    ai: true,
+    async run(args, caps) {
+      const code = str(args.code);
+      if (!code) return fail('code が必要です');
+      const timeoutMs = Math.min(30000, Math.max(1000, Math.round(num(args.timeoutMs, 5000))));
+      const r = await caps.post('/eval', { code, timeoutMs });
+      if (r.status !== 200) return httpFail(r);
+      const body = r.body as { ok?: boolean; error?: string } | null;
+      return body?.ok === false ? fail(JSON.stringify(body)) : done(JSON.stringify(body), 'eval_node: ok');
+    },
+  }),
+];
+
+/** 全ツール（AI / MCP / CLI の共通）。 */
+export const TOOLS: ToolDef[] = [...BASE_TOOLS, ...AUTHORING_TOOLS];
+
 /** 旧 MCP 名。定義は複製せず、add_mark へ解決する。 */
 export const ALIASES: Record<string, string> = { mark: 'add_mark' };
 
@@ -507,13 +1071,16 @@ export function aiToolSpecs(): ToolSpec[] {
   return TOOLS.filter((t) => t.ai).map(({ name, description, parameters }) => ({ name, description, parameters }));
 }
 
-/** MCP / CLI が公開する全ツール（別名を含む）。 */
+/** MCP / CLI が公開する全ツール（別名を含む）。既存 specs の順序を保ち、追加分を末尾へ置く。 */
 export function mcpToolSpecs(): ToolSpec[] {
-  const specs = TOOLS.map(({ name, description, parameters }) => ({ name, description, parameters }));
+  const pick = (list: ToolDef[]): ToolSpec[] =>
+    list.map(({ name, description, parameters }) => ({ name, description, parameters }));
+  const specs = pick(BASE_TOOLS);
   for (const [alias, canonical] of Object.entries(ALIASES)) {
     const target = TOOLS.find((t) => t.name === canonical);
     if (target) specs.push({ name: alias, description: `${target.description}（${canonical} の別名）`, parameters: target.parameters });
   }
+  specs.push(...pick(AUTHORING_TOOLS));
   return specs;
 }
 

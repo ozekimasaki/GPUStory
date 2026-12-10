@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { assertNodeVersion } from '../mcp/node-version.mjs';
 
 assertNodeVersion();
@@ -20,6 +20,15 @@ const USAGE = `storycanvas <command> [options]
   resolve <id> [--open]                    解決済みにする（--open で再オープン）
   export                                   未解決の注釈を markdown にまとめる
   pr_comment <pr> [--repo owner/repo] [--body text] [--dry-run]
+  capabilities                             サーバー／ページの能力とフラグ
+  stories [storyId]                        ストーリー一覧（storyId で 1 件）
+  select-story <storyId> [--variant v] [--theme light|dark] [--width n] [--locale ja]
+  create-story <spec.json|json|@file> [--mode json|tsx] [--write] [--mount]
+  add-variant <storyId> <variant.json|json|@file> [--write]
+  create-component <spec.json|json|@file> [--write]
+  export-component <storyId> [--format react|... | --all] [--out dir]
+  write-file <path> <text|@file> [--base64] [--overwrite]
+  eval <code|@file> [--node] [--timeout ms]  任意 JS（要 STORYCANVAS_ALLOW_EVAL_*）
   ai chat <prompt...>                      AI に操作を指示（未設定ならモック）
 
 共通: --base <url>（既定 STORYCANVAS_URL → http://localhost:5174）
@@ -76,6 +85,20 @@ function parseRect(value) {
   const [x, y, width, height] = String(value).split(',').map(Number);
   if (![x, y, width, height].every(Number.isFinite)) throw new Error('--rect は x,y,width,height の数値で指定してください');
   return { x, y, width, height };
+}
+
+/** `@file` なら読み、そうでなければ引数そのもの。 */
+function readInline(value) {
+  if (typeof value !== 'string') throw new Error('値が必要です');
+  return value.startsWith('@') ? readFileSync(value.slice(1), 'utf8') : value;
+}
+
+function parseJsonArg(value) {
+  try {
+    return JSON.parse(readInline(value));
+  } catch (e) {
+    throw new Error(`JSON を解釈できません: ${String(e?.message ?? e)}`);
+  }
 }
 
 async function aiChat(prompt) {
@@ -166,6 +189,94 @@ try {
       const [pr] = rest;
       if (!pr) usage();
       else await call('pr_comment', { pr, repo: flags.repo, body: flags.body, dryRun: flags['dry-run'] === true });
+      break;
+    }
+    case 'capabilities':
+      await call('capabilities');
+      break;
+    case 'stories':
+      await call('stories', rest[0] ? { storyId: rest[0] } : {});
+      break;
+    case 'select-story': {
+      const [storyId] = rest;
+      if (!storyId) usage();
+      else
+        await call('select_story', {
+          storyId,
+          variantId: flags.variant,
+          theme: flags.theme,
+          width: flags.width ? Number(flags.width) : undefined,
+          locale: flags.locale,
+        });
+      break;
+    }
+    case 'create-story': {
+      const [specArg] = rest;
+      if (!specArg) usage();
+      else
+        await call('create_story', {
+          spec: parseJsonArg(specArg),
+          mode: flags.mode === 'tsx' ? 'tsx' : 'json',
+          dryRun: flags.write !== true,
+          mount: flags.mount === true,
+          overwrite: flags.overwrite === true,
+        });
+      break;
+    }
+    case 'add-variant': {
+      const [storyId, variantArg] = rest;
+      if (!storyId || !variantArg) usage();
+      else await call('add_story_variant', { storyId, variant: parseJsonArg(variantArg), dryRun: flags.write !== true });
+      break;
+    }
+    case 'create-component': {
+      const [specArg] = rest;
+      if (!specArg) usage();
+      else
+        await call('create_component', {
+          spec: parseJsonArg(specArg),
+          dryRun: flags.write !== true,
+          overwrite: flags.overwrite === true,
+        });
+      break;
+    }
+    case 'export-component': {
+      const [storyId] = rest;
+      if (!storyId) usage();
+      else if (flags.out)
+        await call('export_to_files', {
+          storyId,
+          ...(flags.all ? { all: true } : { formatId: flags.format ?? 'react' }),
+          outDir: flags.out,
+          overwrite: flags.overwrite === true,
+        });
+      else
+        await call('export_component', {
+          storyId,
+          ...(flags.all ? { all: true } : { formatId: flags.format ?? 'react' }),
+        });
+      break;
+    }
+    case 'write-file': {
+      const [path, content] = rest;
+      if (!path || content === undefined) usage();
+      else
+        await call('write_file', {
+          path,
+          content: readInline(content),
+          encoding: flags.base64 ? 'base64' : 'utf8',
+          overwrite: flags.overwrite === true,
+        });
+      break;
+    }
+    case 'eval': {
+      const [codeArg] = rest;
+      if (!codeArg) usage();
+      else
+        await call(flags.node ? 'eval_node' : 'eval_page', {
+          code: readInline(codeArg),
+          timeoutMs: flags.timeout ? Number(flags.timeout) : undefined,
+        });
       break;
     }
     case 'ai': {

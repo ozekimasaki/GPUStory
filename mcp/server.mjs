@@ -11,7 +11,7 @@ const { createServerCaps, createToolEnv, resolveBase } = await import('./runtime
 const caps = createServerCaps({ base: resolveBase(), repoDir: process.env.STORYCANVAS_REPO_DIR });
 const env = createToolEnv(caps);
 
-const server = new Server({ name: 'storycanvas', version: '0.4.0' }, { capabilities: { tools: {} } });
+const server = new Server({ name: 'storycanvas', version: '0.5.0' }, { capabilities: { tools: {} } });
 
 server.setRequestHandler(ListToolsRequestSchema, async () => ({
   tools: mcpToolSpecs().map((t) => ({ name: t.name, description: t.description, inputSchema: t.parameters })),

@@ -7,6 +7,7 @@ import type { BenchResult } from '../measure/bench';
 import type { BaselineCompareResult } from '../measure/baselines';
 import type { VrtResult } from '../measure/vrt';
 import type { FilmstripState } from '../shell/useFilmstrip';
+import type { StorySummary } from '../stories/types';
 import type { ExtraInstanceSpec } from '../ai/extra';
 
 export type PluginIcon = ComponentType<{ size?: number; 'aria-hidden'?: boolean | 'true' | 'false' }>;
@@ -30,6 +31,7 @@ export interface PluginActions {
   togglePanel(id: string): void;
   keyOfNode(el: Element): string | null;
   selectLayer(layer: Layer): void;
+  selectKeys(keys: readonly string[]): number;
   clearSelection(): void;
   drillTo(index: number): void;
   getCellRect(key: string): Rect | null;
@@ -72,6 +74,8 @@ export interface PluginContext {
   canRecordFilm: boolean;
   marks: readonly MarkRecord[];
   extraInstances: readonly ExtraInstanceSpec[];
+  /** 登録済み story の要約。描画関数は含まない。 */
+  stories: readonly StorySummary[];
   actions: PluginActions;
 }
 

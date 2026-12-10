@@ -17,7 +17,8 @@ export interface MarkRecord {
 export type AgentRequest =
   | { id: string; kind: 'tool'; name: string; arguments?: Record<string, unknown> }
   | { id: string; kind: 'mark:add'; mark: MarkRecord }
-  | { id: string; kind: 'mark:remove'; markId: string };
+  | { id: string; kind: 'mark:remove'; markId: string }
+  | { id: string; kind: 'eval'; code: string; timeoutMs?: number };
 
 export interface AgentResult {
   id: string;
@@ -28,6 +29,10 @@ export interface AgentResult {
   width?: number;
   height?: number;
   count?: number;
+  /** `kind: 'eval'` の戻り値（JSON 文字列）。 */
+  value?: string;
+  logs?: unknown[];
+  durationMs?: number;
   error?: string;
 }
 
@@ -39,6 +44,7 @@ export interface AgentViewPayload {
 
 const sane = (s: string) => /^[A-Za-z0-9_-]{8,64}$/.test(s);
 const MAX_BODY = 8 * 1024 * 1024;
+const MAX_EVAL_CODE = 64 * 1024;
 const REQUEST_TTL_MS = 5000;
 const LONGPOLL_MS = 10000;
 
@@ -66,7 +72,7 @@ function readJson(req: IncomingMessage): Promise<unknown> {
   });
 }
 
-export function agentPlugin(opts: { dir?: string; marksDir?: string } = {}): Plugin {
+export function agentPlugin(opts: { dir?: string; marksDir?: string; acceptKind?: (kind: string) => string | null } = {}): Plugin {
   const dirName = opts.dir ?? '.agent';
   const marksName = opts.marksDir ?? '.marks';
   let dir = path.resolve(process.cwd(), dirName);
@@ -182,9 +188,14 @@ export function agentPlugin(opts: { dir?: string; marksDir?: string } = {}): Plu
             if (head === 'requests') {
               if (req.method === 'POST') {
                 const body = (await readJson(req)) as AgentRequest | null;
-                if (!body || !sane(body.id) || !['tool', 'mark:add', 'mark:remove'].includes(body.kind)) {
+                if (!body || !sane(body.id) || !['tool', 'mark:add', 'mark:remove', 'eval'].includes(body.kind)) {
                   return send(400, { error: 'invalid request' });
                 }
+                if (body.kind === 'eval' && (typeof body.code !== 'string' || !body.code.trim() || body.code.length > MAX_EVAL_CODE)) {
+                  return send(400, { error: 'invalid eval code' });
+                }
+                const refused = opts.acceptKind?.(body.kind);
+                if (refused) return send(409, { error: refused });
                 queue.push({ req: body, at: Date.now() });
                 return send(200, { ok: true, queued: queue.length });
               }

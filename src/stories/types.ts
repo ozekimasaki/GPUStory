@@ -58,3 +58,26 @@ export interface StoryInstance {
 }
 
 export type ExpandedStory = Omit<StoryInstance, 'rect'>;
+
+/** 一覧・選択ツールが返す、描画関数を含まない要約。 */
+export interface StoryVariantSummary {
+  id: string;
+  label: string;
+  height?: number;
+  animated?: boolean;
+  tags?: string[];
+}
+
+export interface StorySummary {
+  id: string;
+  title: string;
+  tags: string[];
+  height: number;
+  variants: StoryVariantSummary[];
+  widths?: readonly number[];
+  themes?: readonly Theme[];
+  locales?: readonly string[];
+  backdrop?: Backdrop;
+  description?: string;
+  sourcePath?: string;
+}

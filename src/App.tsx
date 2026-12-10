@@ -49,6 +49,8 @@ import './plugins';
 import { listPlugins, plugins as pluginStore } from './plugins';
 import type { PluginActions, PluginContext } from './plugins/types';
 import { expandExtra, loadExtraSpecs, newSpecId, saveExtraSpecs, type ExtraInstanceSpec } from './ai/extra';
+import { summarizeStory } from './stories/summary';
+import { registerExportProvider } from './export';
 
 const params = new URLSearchParams(location.search);
 const initialN = parseInt(params.get('n') ?? '0', 10) || 0;
@@ -680,6 +682,15 @@ export function App() {
   const selectionRef = useRef(selection);
   selectionRef.current = selection;
 
+  // export_component / export_to_files が live DOM を読めるよう、registry とレイアウトを橋渡しする。
+  useEffect(() => {
+    registerExportProvider({
+      stories: () => registryRef.current.stories,
+      instances: () => layoutRef.current.instances,
+    });
+    return () => registerExportProvider(null);
+  }, []);
+
   const getCellRect = useCallback((key: string): Rect | null => {
     const inst = layoutRef.current.instances.find((i) => i.key === key);
     return inst ? nodeRectsRef.current[key] ?? inst.rect : null;
@@ -705,6 +716,16 @@ export function App() {
   const selectLayer = useCallback((layer: Layer) => {
     setDrillPath([]);
     editorApiRef.current?.set([layer]);
+  }, []);
+
+  const selectKeys = useCallback((keys: readonly string[]): number => {
+    const els = keys
+      .map((key) => nodeElsRef.current.get(key))
+      .filter((el): el is HTMLElement => !!el);
+    if (els.length === 0) return 0;
+    setDrillPath([]);
+    editorApiRef.current?.set(els);
+    return els.length;
   }, []);
 
   const clearSelection = useCallback(() => {
@@ -737,6 +758,7 @@ export function App() {
       togglePanel,
       keyOfNode,
       selectLayer,
+      selectKeys,
       clearSelection,
       drillTo,
       getCellRect,
@@ -768,6 +790,7 @@ export function App() {
       togglePanel,
       keyOfNode,
       selectLayer,
+      selectKeys,
       clearSelection,
       drillTo,
       getCellRect,
@@ -809,6 +832,7 @@ export function App() {
       canRecordFilm: !!filmTarget,
       marks,
       extraInstances: extraSpecs,
+      stories: registry.stories.map(summarizeStory),
       actions,
     }),
     [
@@ -831,6 +855,7 @@ export function App() {
       filmTarget,
       marks,
       extraSpecs,
+      registry,
       actions,
     ],
   );

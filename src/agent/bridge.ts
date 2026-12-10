@@ -1,7 +1,8 @@
 import { createAgentView, createMarks, toBlob } from '../canvas/adapter';
 import type { AgentElement, GpuCanvas, Marks, Point, Rect } from '../canvas/adapter';
 import { dispatch } from '../core/index.ts';
-import type { AgentCaps } from '../core/index.ts';
+import type { AgentCaps, EvalCaps, ExportHook } from '../core/index.ts';
+import { AGENT_PROTOCOL } from '../core/protocol.ts';
 import type { PluginContext } from '../plugins/types';
 import type { AgentRequest, AgentResult, AgentViewPayload, MarkRecord } from '../../vite/agent';
 import type { MarkInput } from '../plugins/types';
@@ -49,6 +50,7 @@ const sameRect = (a: Rect, b: Rect): boolean =>
 export function startAgentBridge(opts: AgentBridgeOptions): AgentBridge {
   const { canvas, bounds, nameOf, onStatus, onMarks } = opts;
   const base = opts.base ?? '';
+  const clientId = crypto.randomUUID();
   const view = createAgentView(canvas);
   let marks: Marks | null = createMarks(canvas);
   const records = new Map<string, MarkRecord>();
@@ -220,12 +222,76 @@ export function startAgentBridge(opts: AgentBridgeOptions): AgentBridge {
     },
   });
 
+  const exportCaps = (): ExportHook | undefined => {
+    const hook = (window as unknown as {
+      __scExport?: {
+        build?: (storyId: string) => ReturnType<ExportHook['build']>;
+        formats?: () => ReturnType<ExportHook['formats']>;
+        generate?: (model: Parameters<ExportHook['generate']>[0], formatId: string) => ReturnType<ExportHook['generate']>;
+      };
+    }).__scExport;
+    if (!hook?.build || !hook.formats || !hook.generate) return undefined;
+    return { build: hook.build, formats: hook.formats, generate: hook.generate };
+  };
+
+  const serialize = (value: unknown): string | undefined => {
+    const seen = new WeakSet<object>();
+    try {
+      const text = JSON.stringify(value, (_key, x: unknown) => {
+        if (typeof x === 'function') return `[function ${x.name || 'anonymous'}]`;
+        if (typeof x === 'bigint') return `${String(x)}n`;
+        if (x instanceof Element) return `<${x.tagName.toLowerCase()}>`;
+        if (x instanceof Error) return { name: x.name, message: x.message, stack: x.stack };
+        if (typeof x === 'object' && x !== null) {
+          if (seen.has(x)) return '[circular]';
+          seen.add(x);
+        }
+        return x;
+      });
+      if (text === undefined) return undefined;
+      return text.length > 64 * 1024 ? `${text.slice(0, 64 * 1024)}…[truncated]` : text;
+    } catch (e) {
+      return JSON.stringify(`serialize error: ${String(e)}`);
+    }
+  };
+
+  const evalCaps = (): EvalCaps => ({
+    async run(code, timeoutMs) {
+      const started = performance.now();
+      let timer: number | null = null;
+      try {
+        const AsyncFunction = (async function () {}).constructor as new (body: string) => () => Promise<unknown>;
+        const fn = new AsyncFunction(code);
+        const timeout = new Promise<never>((_resolve, reject) => {
+          timer = window.setTimeout(() => reject(new Error(`timeout ${timeoutMs}ms（タブは停止しない可能性があります）`)), timeoutMs);
+        });
+        const value = await Promise.race([fn(), timeout]);
+        return { ok: true, value: serialize(value), durationMs: Math.round(performance.now() - started) };
+      } catch (e) {
+        return { ok: false, error: String(e instanceof Error ? (e.stack ?? e.message) : e), durationMs: Math.round(performance.now() - started) };
+      } finally {
+        if (timer !== null) window.clearTimeout(timer);
+      }
+    },
+  });
+
+  const pageCapabilities = () => ({
+    clientId,
+    protocol: AGENT_PROTOCOL,
+    kinds: ['tool', 'mark:add', 'mark:remove', 'eval'],
+    hasExportBuild: typeof (window as unknown as { __scExport?: { build?: unknown } }).__scExport?.build === 'function',
+  });
+
+  const publishPageCapabilities = () => {
+    void fetch(`${base}${BASE}/page-capabilities`, json(pageCapabilities())).catch(() => {});
+  };
+
   const exec = async (req: AgentRequest): Promise<AgentResult> => {
     try {
       if (req.kind === 'tool') {
         const ctx = opts.ctx();
         if (!ctx) return { id: req.id, ok: false, error: 'page not ready' };
-        const result = await dispatch(req.name, req.arguments ?? {}, { page: { ctx, agent: agentCaps() } });
+        const result = await dispatch(req.name, req.arguments ?? {}, { page: { ctx, agent: agentCaps(), export: exportCaps(), eval: evalCaps() } });
         return { id: req.id, ok: result.ok, result };
       }
       if (req.kind === 'mark:add') {
@@ -236,6 +302,11 @@ export function startAgentBridge(opts: AgentBridgeOptions): AgentBridge {
         undraw(req.markId);
         sync();
         return { id: req.id, ok: known, count: records.size };
+      }
+      if (req.kind === 'eval') {
+        const timeoutMs = Math.min(30000, Math.max(1000, req.timeoutMs ?? 10000));
+        const result = await evalCaps().run(req.code, timeoutMs);
+        return { id: req.id, ...result };
       }
       return { id: (req as { id: string }).id, ok: false, error: 'unknown request' };
     } catch (e) {
@@ -261,6 +332,9 @@ export function startAgentBridge(opts: AgentBridgeOptions): AgentBridge {
   };
 
   const boot = async () => {
+    publishPageCapabilities();
+    window.setTimeout(publishPageCapabilities, 1500);
+    window.setTimeout(publishPageCapabilities, 5000);
     try {
       const r = await fetch(`${base}${BASE}/marks`);
       if (r.ok) {

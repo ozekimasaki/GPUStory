@@ -1,6 +1,7 @@
 import { storyStore } from './store';
 import type { StoryMeta } from './types';
 import { csfSource } from './csf';
+import { specSource } from './specSource';
 
 export interface StorySource {
   id: string;
@@ -45,7 +46,7 @@ function collectSync(source: StorySource): StoryMeta[] {
 export function loadStories(): void {
   const seen = new Set<string>();
   const stories: StoryMeta[] = [];
-  for (const story of [...collectSync(globSource), ...collectSync(csfSource)]) {
+  for (const story of [...collectSync(globSource), ...collectSync(specSource), ...collectSync(csfSource)]) {
     if (seen.has(story.id)) {
       console.warn(`[storycanvas] duplicate story id skipped: ${story.id}`);
       continue;
