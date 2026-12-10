@@ -1,13 +1,44 @@
 /** 生成 story / component の入力 spec と検証。実行時に React へ依存しない。 */
 export type MarkupAttrValue = string | number | boolean;
 
+/** state に置ける値（JSON のスカラー）。 */
+export type StateScalar = string | number | boolean | null;
+
+export type InteractionEvent = 'click' | 'submit';
+
+/**
+ * story 内で許す操作。任意 JS ではなく、この 5 種類だけをランタイムが解釈する。
+ * - set: state[key] = value
+ * - toggle: boolean の反転（初期値が boolean のキーだけ）
+ * - navigate: 同一オリジンのパス / 許可 origin の https URL へ遷移
+ * - copy: 固定文字列（または fromKey の現在値）をクリップボードへ
+ * - fetch: GET/POST して本文を state[key] へ（失敗時は errorKey に "error"）
+ */
+export interface ActionInput {
+  type: 'set' | 'toggle' | 'navigate' | 'copy' | 'fetch';
+  key?: string;
+  value?: StateScalar;
+  url?: string;
+  method?: 'GET' | 'POST';
+  body?: string;
+  text?: string;
+  fromKey?: string;
+  errorKey?: string;
+}
+
 export interface MarkupNode {
   tag: string;
   attrs?: Record<string, MarkupAttrValue>;
   /** React の style と同じ camelCase。kebab-case も受け付けて正規化する。 */
   style?: Record<string, string | number>;
   text?: string;
+  /** state の値をテキストとして表示する（text より優先）。 */
+  bind?: string;
   children?: MarkupNode[];
+  /** state に対する条件式。偽ならそのノードを描画しない。 */
+  when?: string;
+  /** 固定テンプレートで生成するイベントハンドラ。 */
+  on?: Partial<Record<InteractionEvent, ActionInput[]>>;
 }
 
 export interface StoryVariantInput {
@@ -32,8 +63,15 @@ export interface StorySpecInput {
   themes?: ('light' | 'dark')[];
   locales?: string[];
   backdrop?: 'gradient' | 'image';
+  /** 初期 state。キーは英字始まり、値は JSON スカラー。 */
+  state?: Record<string, StateScalar>;
   markup?: MarkupNode;
   variants: StoryVariantInput[];
+}
+
+export interface StorySpecOptions {
+  /** fetch / navigate で許す外部 origin（例: https://api.example.com）。既定は同一オリジンのみ。 */
+  fetchOrigins?: string[];
 }
 
 export interface ComponentImport {
@@ -76,6 +114,17 @@ const MAX_DEPTH = 12;
 const MAX_NODES = 300;
 const MAX_TEXT = 4000;
 const MAX_VARIANTS = 24;
+const MAX_STATE_KEYS = 16;
+const MAX_ACTIONS = 64;
+const MAX_FETCH_ACTIONS = 8;
+const MAX_ACTIONS_PER_NODE = 8;
+const MAX_URL = 2048;
+const MAX_BODY = 2000;
+const STATE_KEY_RE = /^[A-Za-z][A-Za-z0-9_-]{0,31}$/;
+const ACTION_TYPES = new Set(['set', 'toggle', 'navigate', 'copy', 'fetch']);
+const EVENTS = new Set<InteractionEvent>(['click', 'submit']);
+/** when の条件式。比較の右辺は引用符付き文字列か空白なしトークン。 */
+const WHEN_RE = /^(!)?\s*([A-Za-z][A-Za-z0-9_-]{0,31})(?:\s*(==|!=)\s*(?:"[^"\\\n]{0,40}"|'[^'\\\n]{0,40}'|[A-Za-z0-9_.:-]{1,40}))?$/;
 const STORY_ID_RE = /^gen-[a-z0-9][a-z0-9-]{1,62}$/;
 const VARIANT_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const COMPONENT_NAME_RE = /^[A-Z][A-Za-z0-9]{0,63}$/;
@@ -106,7 +155,109 @@ function checkUrl(value: string, label: string): void {
   if (!SAFE_URL_RE.test(value)) bad(`${label} に許可されない URL scheme があります: ${value.slice(0, 40)}`);
 }
 
-function validateMarkup(node: unknown, depth: number, counter: { nodes: number }, path: string): MarkupNode {
+function isScalar(v: unknown): v is StateScalar {
+  return v === null || typeof v === 'string' || typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v));
+}
+
+function validateState(raw: unknown): Record<string, StateScalar> {
+  if (!isRecord(raw)) bad('state は object で指定してください');
+  const keys = Object.keys(raw);
+  if (keys.length > MAX_STATE_KEYS) bad(`state のキーは最大 ${MAX_STATE_KEYS} 件です`);
+  const out: Record<string, StateScalar> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (!STATE_KEY_RE.test(key)) bad(`state のキー ${key} は英字始まりの英数字・_・- にしてください`);
+    if (!isScalar(value)) bad(`state.${key} は string / number / boolean / null で指定してください`);
+    if (typeof value === 'string' && value.length > 4000) bad(`state.${key} が長すぎます（上限 4000 文字）`);
+    out[key] = value;
+  }
+  return out;
+}
+
+interface InteractionContext {
+  state: Record<string, StateScalar>;
+  origins: string[];
+  actions: { total: number; fetches: number };
+}
+
+/** 同一オリジンの /path、または許可 origin の https URL だけを通す。 */
+function checkActionUrl(value: unknown, label: string, origins: string[]): string {
+  if (typeof value !== 'string' || !value) bad(`${label}（URL）が必要です`);
+  if (value.length > MAX_URL) bad(`${label} が長すぎます（上限 ${MAX_URL} 文字）`);
+  if (value.startsWith('/') && !value.startsWith('//')) return value;
+  try {
+    const url = new URL(value);
+    if (url.protocol === 'https:' && origins.includes(url.origin)) return value;
+  } catch {
+    // 下のエラーへ
+  }
+  bad(`${label} は同一オリジンの /path、または STORYCANVAS_FETCH_ORIGINS に登録した origin の https URL にしてください`);
+}
+
+function validateAction(raw: unknown, ctx: InteractionContext, path: string): ActionInput {
+  if (!isRecord(raw)) bad(`${path} は object で指定してください`);
+  const type = typeof raw.type === 'string' ? raw.type : '';
+  if (!ACTION_TYPES.has(type)) bad(`${path}.type が許可されていません: ${String(raw.type)}（set/toggle/navigate/copy/fetch）`);
+  ctx.actions.total += 1;
+  if (ctx.actions.total > MAX_ACTIONS) bad(`interaction のアクション数が上限 ${MAX_ACTIONS} を超えています`);
+  const keyOf = (name: string): string => {
+    const key = quickString(raw[name], `${path}.${name}`);
+    if (!STATE_KEY_RE.test(key)) bad(`${path}.${name} は state のキー名にしてください`);
+    if (!(key in ctx.state)) bad(`${path}.${name} の state キー ${key} が state にありません`);
+    return key;
+  };
+  const out: ActionInput = { type: type as ActionInput['type'] };
+  if (type === 'set') {
+    out.key = keyOf('key');
+    if (!('value' in raw)) bad(`${path}.value が必要です`);
+    if (!isScalar(raw.value)) bad(`${path}.value は string / number / boolean / null で指定してください`);
+    out.value = raw.value;
+  } else if (type === 'toggle') {
+    out.key = keyOf('key');
+    if (typeof ctx.state[out.key] !== 'boolean') bad(`${path}.key ${out.key} は初期値が boolean のキーにしてください`);
+  } else if (type === 'navigate') {
+    out.url = checkActionUrl(raw.url, `${path}.url`, ctx.origins);
+  } else if (type === 'copy') {
+    if (typeof raw.text === 'string') {
+      if (raw.text.length > 200) bad(`${path}.text が長すぎます（上限 200 文字）`);
+      out.text = raw.text;
+    } else if (raw.fromKey !== undefined) {
+      out.fromKey = keyOf('fromKey');
+    } else {
+      bad(`${path}.text か ${path}.fromKey が必要です`);
+    }
+  } else {
+    out.key = keyOf('key');
+    if (raw.errorKey !== undefined) out.errorKey = keyOf('errorKey');
+    out.url = checkActionUrl(raw.url, `${path}.url`, ctx.origins);
+    out.method = raw.method === 'POST' ? 'POST' : 'GET';
+    if (raw.method !== undefined && raw.method !== 'GET' && raw.method !== 'POST') bad(`${path}.method は GET / POST です`);
+    if (raw.body !== undefined) {
+      if (typeof raw.body !== 'string') bad(`${path}.body は string で指定してください`);
+      if (raw.body.length > MAX_BODY) bad(`${path}.body が長すぎます（上限 ${MAX_BODY} 文字）`);
+      if (out.method !== 'POST') bad(`${path}.body は method: "POST" のときだけ使えます`);
+      out.body = raw.body;
+    }
+    ctx.actions.fetches += 1;
+    if (ctx.actions.fetches > MAX_FETCH_ACTIONS) bad(`fetch アクションが上限 ${MAX_FETCH_ACTIONS} を超えています`);
+  }
+  return out;
+}
+
+function quickString(v: unknown, label: string): string {
+  if (typeof v !== 'string' || !v) bad(`${label} は文字列で指定してください`);
+  return v;
+}
+
+function validateWhen(raw: unknown, ctx: InteractionContext, path: string): string {
+  if (typeof raw !== 'string' || !raw.trim()) bad(`${path}.when は文字列で指定してください`);
+  if (raw.length > 80) bad(`${path}.when が長すぎます（上限 80 文字）`);
+  const m = WHEN_RE.exec(raw);
+  if (!m) bad(`${path}.when は "key" / "!key" / "key==値" / "key!=値" の形にしてください`);
+  if (!(m[2] in ctx.state)) bad(`${path}.when のキー ${m[2]} が state にありません`);
+  return raw;
+}
+
+function validateMarkup(node: unknown, depth: number, counter: { nodes: number }, path: string, ctx: InteractionContext): MarkupNode {
   if (!isRecord(node)) bad(`${path} は object で指定してください`);
   counter.nodes += 1;
   if (counter.nodes > MAX_NODES) bad(`markup のノード数が上限 ${MAX_NODES} を超えています`);
@@ -151,7 +302,24 @@ function validateMarkup(node: unknown, depth: number, counter: { nodes: number }
   }
   if (node.children !== undefined) {
     if (!Array.isArray(node.children)) bad(`${path}.children は配列で指定してください`);
-    out.children = node.children.map((child, i) => validateMarkup(child, depth + 1, counter, `${path}.children[${i}]`));
+    out.children = node.children.map((child, i) => validateMarkup(child, depth + 1, counter, `${path}.children[${i}]`, ctx));
+  }
+  if (node.when !== undefined) out.when = validateWhen(node.when, ctx, path);
+  if (node.bind !== undefined) {
+    const key = quickString(node.bind, `${path}.bind`);
+    if (!(key in ctx.state)) bad(`${path}.bind の state キー ${key} が state にありません`);
+    out.bind = key;
+  }
+  if (node.on !== undefined) {
+    if (!isRecord(node.on)) bad(`${path}.on は object で指定してください`);
+    const on: Partial<Record<InteractionEvent, ActionInput[]>> = {};
+    for (const [event, list] of Object.entries(node.on)) {
+      if (!EVENTS.has(event as InteractionEvent)) bad(`${path}.on.${event} は click / submit だけ使えます`);
+      if (!Array.isArray(list) || list.length === 0) bad(`${path}.on.${event} は 1 件以上の配列にしてください`);
+      if (list.length > MAX_ACTIONS_PER_NODE) bad(`${path}.on.${event} は最大 ${MAX_ACTIONS_PER_NODE} 件です`);
+      on[event as InteractionEvent] = list.map((action, i) => validateAction(action, ctx, `${path}.on.${event}[${i}]`));
+    }
+    out.on = on;
   }
   return out;
 }
@@ -175,7 +343,7 @@ function jsonSafe(value: unknown, label: string, depth = 0): unknown {
   bad(`${label} は JSON で表現できる値にしてください`);
 }
 
-export function validateStorySpec(input: unknown): StorySpecInput {
+export function validateStorySpec(input: unknown, options: StorySpecOptions = {}): StorySpecInput {
   if (!isRecord(input)) bad('spec は object で指定してください');
   const id = typeof input.id === 'string' ? input.id : '';
   if (!STORY_ID_RE.test(id)) bad('story id は gen- で始まる英小文字・数字・ハイフン（2〜64 文字）にしてください');
@@ -186,8 +354,14 @@ export function validateStorySpec(input: unknown): StorySpecInput {
   if (!Array.isArray(input.variants) || input.variants.length === 0) bad('variants が 1 件以上必要です');
   if (input.variants.length > MAX_VARIANTS) bad(`variants は最大 ${MAX_VARIANTS} 件です`);
 
+  const state = input.state === undefined ? {} : validateState(input.state);
+  const ctx: InteractionContext = {
+    state,
+    origins: (options.fetchOrigins ?? []).filter((o) => typeof o === 'string' && o),
+    actions: { total: 0, fetches: 0 },
+  };
   const counter = { nodes: 0 };
-  const baseMarkup = input.markup === undefined ? undefined : validateMarkup(input.markup, 0, counter, 'markup');
+  const baseMarkup = input.markup === undefined ? undefined : validateMarkup(input.markup, 0, counter, 'markup', ctx);
   const seen = new Set<string>();
   const variants = input.variants.map((raw, i): StoryVariantInput => {
     if (!isRecord(raw)) bad(`variants[${i}] は object で指定してください`);
@@ -208,7 +382,7 @@ export function validateStorySpec(input: unknown): StorySpecInput {
     }
     if (raw.height !== undefined) out.height = finiteNumber(raw.height, `variants[${i}].height`, 40, 2000);
     if (raw.animated !== undefined) out.animated = raw.animated === true;
-    if (raw.markup !== undefined) out.markup = validateMarkup(raw.markup, 0, counter, `variants[${i}].markup`);
+    if (raw.markup !== undefined) out.markup = validateMarkup(raw.markup, 0, counter, `variants[${i}].markup`, ctx);
     if (!out.markup && !baseMarkup) bad(`variants[${i}].markup も story の markup もありません`);
     return out;
   });
@@ -245,6 +419,7 @@ export function validateStorySpec(input: unknown): StorySpecInput {
     if (input.backdrop !== 'gradient' && input.backdrop !== 'image') bad('backdrop は gradient / image です');
     out.backdrop = input.backdrop;
   }
+  if (Object.keys(state).length) out.state = state;
   if (baseMarkup) out.markup = baseMarkup;
   return out;
 }
@@ -254,7 +429,7 @@ export function validateComponentSpec(input: unknown): ComponentSpecInput {
   const name = typeof input.name === 'string' ? input.name : '';
   if (!COMPONENT_NAME_RE.test(name)) bad('component name は PascalCase（英大文字始まり）にしてください');
   const counter = { nodes: 0 };
-  const markup = validateMarkup(input.markup, 0, counter, 'markup');
+  const markup = validateMarkup(input.markup, 0, counter, 'markup', { state: {}, origins: [], actions: { total: 0, fetches: 0 } });
   const props: ComponentPropInput[] = [];
   if (input.props !== undefined) {
     if (!Array.isArray(input.props) || input.props.length > 16) bad('props は最大 16 件の配列です');

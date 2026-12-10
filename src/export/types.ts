@@ -42,6 +42,8 @@ export interface ExportModel {
   description?: string;
   tags: string[];
   source?: string;
+  /** 構築元。live は描画済み DOM、static は JSON spec とテーマトークン。 */
+  mode?: 'live' | 'static';
   /** ストーリー既定の高さ（px）。 */
   height: number;
   props: ExportPropSpec[];

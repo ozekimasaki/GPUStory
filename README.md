@@ -48,7 +48,7 @@ GPU パスは Chrome 157 以降（デスクトップ）で既定動作。非対�
 - `src/core/` — ツール定義とハンドラの単一ソース（`tools.ts` の 28 定義 + `mark` 別名）・プロトコル版（`protocol.ts`）・共有チャットループ（`chat.ts`）・モック応答（`mock.ts`）。ブラウザ / MCP / CLI が同じ定義を読む
 - `src/scaffold/` — story / variant / component の仕様検証とテンプレート生成（`spec.ts` / `render.ts`。TSX は静的 JSX のみ）
 - `vite/` — `storycanvasPlugin()`（baseline + agent + ai + workspace の合成）、`/__storycanvas/agent/*` と `/__storycanvas/ai/*` ミドルウェア、`vite/workspace.ts` の作成・書き込み・eval API、`vite/flags.ts` の opt-in 旗、`vite/write-guard.ts` のパス検証と原子的書き込み、`.vrt` / `.agent` / `.marks` の永続化
-- `mcp/server.mjs` — stdio MCP サーバー（`src/core` を読む薄いラッパー、29 specs）。`mcp/runtime.mjs` が Node 側アダプタ、`mcp/node-version.mjs` が Node 22.18 未満を弾く
+- `mcp/server.mjs` — stdio MCP サーバー（`src/core` を読む薄いラッパー、30 specs）。`mcp/runtime.mjs` が Node 側アダプタ、`mcp/node-version.mjs` が Node 22.18 未満を弾く
 - `cli/storycanvas.mjs` — 同じコアを叩く CLI（`storycanvas` / `storycanvas-mcp` の bin 2 つ）
 - `claude-plugin/` — Claude Code プラグイン（`.claude-plugin/plugin.json` / `.mcp.json` / `commands/*.md` / 起動口）
 - `storycanvas/` — Qoder プラグイン（`.qoder-plugin/plugin.json` / `.mcp.json` / `skills/storycanvas/SKILL.md` / 起動口）。ディレクトリ名は manifest の `name` に揃えている
@@ -808,7 +808,7 @@ Toolbar「Export」（7 つ目の内蔵プラグイン `src/shell/ExportPanel.ts
 
 ### 制約
 
-- 10 形式はいずれも「キャプチャした DOM マークアップ + 代表 props」の再構成で、元コードの完全復元ではない。動的ロジック・イベントハンドラ本体・条件分岐は含まない
+- 10 形式はいずれも「キャプチャした DOM マークアップ（static では StorySpec / StoryMeta）+ 代表 props」の再構成で、元コードの完全復元ではない。動的ロジック・イベントハンドラ本体・条件分岐は含まない（static は初期状態の `when` / `bind` だけ反映する）
 - React Native は `View` / `Text` / `Pressable` などの RN プリミティブだけを使う（web タグは不可）。Angular は standalone component + `@if`、Svelte は 5（runes）、Astro は frontmatter + template、HTML は単一ファイル
 - Exact (Contract) は `contract-vocab.ts` の語彙（102 タグ / 345 スタイル / 63 属性）に収まる範囲だけを出力する。`data-*` / `class` / `div` / `span` / `h1`〜`h6` / `a` / `img` / `label` / `form` は使わない
 - 形式ごとの検証は devDependencies のパーサで行い、実行時にブラウザやサーバーへ依存しない
@@ -827,19 +827,20 @@ Toolbar「Export」（7 つ目の内蔵プラグイン `src/shell/ExportPanel.ts
 |---|---|---|---|
 | `stories` | page | `storyId?`, `includeRendered?` | 登録済み story の要約・描画数・インスタンス数を返す |
 | `select_story` | page | `storyId`, `variantId?`, `theme?`, `width?`, `locale?` | 一致するセルを選択（`variant#` も基底 ID で照合） |
-| `export_component` | page | `storyId`, `formatId?`, `formats?`, `all?` | live DOM から ExportModel を組み、10 形式のコードを返す（4MB 上限） |
-| `eval_page` | page | `code`, `timeoutMs?` | ページ内で AsyncFunction 実行（100–30000 ms） |
+| `export_component` | page | `storyId`, `formatId?`, `formats?`, `all?`, `mode?` | ExportModel を組み 10 形式を返す。`mode`: `auto`（描画済みなら live / 未描画は static）・`live`・`static`（4MB 上限） |
+| `eval_page` | page | `code`, `timeoutMs?` | sandbox iframe（allow-scripts のみ）で AsyncFunction 実行（100–30000 ms） |
 | `capabilities` | server | `refresh?` | 旗・許可ルート・export 先・ページ能力・ツール一覧を返す |
 | `create_story` | server | `spec`, `mode` (`json`\|`tsx`), `dryRun?`, `reload?`, `waitMs?`, `mount?` | story を生成して登録を待ち、必要なら 1 セルをマウント |
 | `add_story_variant` | server | `storyId`, `variant` | 既存 story に variant を追加（JSON / TSX） |
 | `create_component` | server | `spec`, `dryRun?` | `src/components/generated/` にコンポーネントを作成 |
 | `edit_generated_file` | server | `path`, `content`, `dryRun?` | 生成ファイル（`@generated` / JSON 仕様）を全書換 |
-| `export_to_files` | server | `storyId`, `formatId?`/`formats?`/`all?`, `outDir?`, `overwrite?` | `export_component` の結果をプロジェクト内へ保存 |
+| `export_to_files` | server | `storyId`, `formatId?`/`formats?`/`all?`, `mode?`, `outDir?`, `overwrite?` | ページが無ければサーバー側で static 生成して保存（`source: server`） |
 | `capture_to_file` | server | `target`, `scale?`, `path?` | ページ撮影を PNG として保存（既定 `out/captures/`） |
 | `write_file` | server | `path`, `content`, `encoding?`, `overwrite?` | 許可ルート配下へ書き込み（既定 overwrite:false） |
-| `eval_node` | server | `code`, `timeoutMs?` | worker で JS 実行（timeout で terminate） |
+| `eval_node` | server | `code`, `timeoutMs?`, `allow?` | worker + vm で JS 実行。`allow`（fs/net/child/os/process）が無い限り require / process / fetch は存在しない |
+| `delete_story` | server | `storyId`, `dryRun?`, `reload?` | `gen-` の生成 story をファイルごと削除（ALLOW_WRITE、既定 dryRun:true、手書きは E_FORBIDDEN_PATH） |
 
-MCP の `tools/list` は 16 → 29 specs（28 定義 + `mark` 別名）。CLI には `stories` / `select-story` / `create-story` / `add-variant` / `create-component` / `export-component` / `write-file` / `eval` / `capabilities` を追加した。Claude プラグインには `/storycanvas:story` と `/storycanvas:export-component` を追加した。
+MCP の `tools/list` は 16 → 30 specs（29 定義 + `mark` 別名）。CLI には `stories` / `select-story` / `create-story` / `add-variant` / `create-component` / `export-component` / `write-file` / `eval` / `delete-story` / `capabilities` を追加した。Claude プラグインには `/storycanvas:story` と `/storycanvas:export-component` を追加した。
 
 ### 生成 story の形
 
@@ -876,7 +877,7 @@ MCP の `tools/list` は 16 → 29 specs（28 定義 + `mark` 別名）。CLI �
 ### 安全上の線引き
 
 - **旗はミドルウェアで強制する**。ツール側の `dryRun` 既定 true は事故防止であって認可ではない。旗が無ければ 403 で、必要な環境変数名を返す
-- **eval は sandbox ではない**。`eval_page` はページ権限、`eval_node` は dev サーバー権限で動く。`eval_node` は worker で分離し timeout で terminate するが、ファイルシステムへのアクセスは制限しない
+- **eval の隔離範囲**。`eval_page` は `sandbox="allow-scripts"`（same-origin なし）の iframe で実行し、親の DOM / localStorage / cookie と network には触れない。`eval_node` は worker + `vm` で、既定では `require` / `process` / `fetch` を渡さず、`allow` で明示許可した機能だけ注入する（メモリ 128MB・timeout で terminate）。ただし `vm` はセキュリティ境界ではなく、許可した機能（fs 等）はそのまま使える
 - **ページ能力は fail closed**。起動時に `protocol: 2` を advertise し、古い protocol のページとは 409 で切り離す。`hasExportBuild` 等の能力が無ければ該当ツールは失敗する
 - **生成物は git に入れない**。`/out/` と `/.storycanvas/` を `.gitignore` に追加した。検証スクリプトは `finally` で生成ファイルを削除する
 
@@ -887,9 +888,13 @@ npm run test:unit            # scaffold / write-guard の単体
 npm run test                 # test:unit + check:contract + lint:test
 npm run verify:capabilities  # 旗 off・プロトコル・ツール一覧
 npm run verify:authoring     # 作成・登録・variant・マウント・選択・書き出し・書き込み
-npm run verify:eval          # page / node eval とタイムアウト
+npm run verify:dynamic       # JSON DSL（state / when / bind / on）と不正 action
+npm run verify:delete        # delete_story（gen- 限定・dryRun・HMR 除去）
+npm run verify:eval          # page / node eval と隔離・タイムアウト
 npm run verify:export        # 10 形式の構文
-npm run verify:export-ui     # UI の書き出しパネル
+npm run verify:export-static # 未描画 story の DOM 無し export（10 形式）
+npm run verify:session       # full reload 後の選択・フィルタ復元
+npm run verify:export-ui     # UI の書き出しパネル（data-testid / waitFor）
 npm run verify:mcp           # 既存 MCP 回帰
 npm run check:contract       # contract/tools.json と実装の差分検出
 npm run lint:test            # verify スクリプトの「推測」を検出
@@ -899,17 +904,17 @@ npm run lint:test            # verify スクリプトの「推測」を検出
 
 | 検証 | 結果 |
 |---|---|
-| `verify:capabilities` | 旗 off の 403、旧 protocol 409、異 Origin 403、29 specs（一意）、page kinds に eval、export build あり |
+| `verify:capabilities` | 旗 off の 403、旧 protocol 409、異 Origin 403、30 specs（一意）、page kinds に eval、export build あり |
 | `verify:authoring` | 15 項目すべて true（dryRun 非書込 / 作成後 registered / variant HMR / 1 セル mount / select / CODE_GEN off 拒否 / TSX 拒否 / 不正 id 拒否 / 10 形式書き出し / overwrite 拒否 / edit dryRun 非変更） |
-| `verify:eval` | 6 項目すべて true（page 42 / page timeout / node 1+2 / node timeout / 書き込みは ALLOW_WRITE で拒否） |
-| `test:unit` | 10 / 10 pass |
+| `verify:eval` | 10 項目すべて true（page 42 / parent DOM・localStorage・network 遮断 / page timeout / node 既定で require・process・fetch 無し / fs は allow 時のみ / node timeout / 例外 / 書き込みは ALLOW_WRITE で拒否） |
+| `test:unit` | 17 / 17 pass |
 | `tsc` / `build` / `verify:mcp` / `verify:export` / `verify:export-ui` / `npm pack --dry-run` | すべて exit 0（生成物・モデル・シークレットの混入なし） |
 
 既知の限界:
 
-- eval は信頼できるローカル開発者向けの機能で、多層防御や権限分離は無い。公開ネットワークや本番ビルドでは旗を有効にしない
-- 生成 story は静的マークアップのみ。動的ロジック・イベントハンドラ・条件分岐は書けない（TSX も静的 JSX に限定）
-- `export_component` / `export_to_files` はキャンバスに描画済みのセルが必要（live DOM キャプチャ）。未描画の variant は `note` 付きで tree 無しになる
+- eval は信頼できるローカル開発者向けの機能。`eval_page` は opaque origin の sandbox iframe、`eval_node` は worker + vm + 明示 allow で隔離するが、`vm` はセキュリティ境界ではなく、許可した能力には制限が無い。公開ネットワークや本番ビルドでは旗を有効にしない
+- 生成 story は JSON DSL（`state` / `when` / `bind` / `on`）で状態と操作を書ける。`on` の action は `set` / `toggle` / `navigate` / `copy` / `fetch`（allowlist origin のみ）に限定し、任意 JS は実行しない
+- `export_component` / `export_to_files` の `live` は描画済みセルが必要。`static` は StorySpec / StoryMeta から DOM 無しで組み立てるため、live の computed style と完全一致せず、`on` の操作は注記付きで省略される
 
 ## Phase 14（2026-12-10）: テスト側の「推測」を書かせない仕組み
 
@@ -986,7 +991,7 @@ await expectErrorCode(
 
 ### 3. 契約ファイル `contract/tools.json`
 
-`npm run gen:contract` が `mcpToolSpecs()` から `contract/tools.json`（protocol・errorCodes・toolCount・29 tools の name / description / JSON schema）を生成する。`npm run check:contract` は実装との差分（protocol / 件数 / 追加・削除 / schema 変更 / コード表）を表示して exit 1。verify スクリプトはツール数や一覧をハードコードせず、この契約と突き合わせる。生成物はコミット対象で、`npm test` に `check:contract` を含めた。
+`npm run gen:contract` が `mcpToolSpecs()` から `contract/tools.json`（protocol・errorCodes・toolCount・30 tools の name / description / JSON schema）を生成する。`npm run check:contract` は実装との差分（protocol / 件数 / 追加・削除 / schema 変更 / コード表）を表示して exit 1。verify スクリプトはツール数や一覧をハードコードせず、この契約と突き合わせる。生成物はコミット対象で、`npm test` に `check:contract` を含めた。
 
 ### 4. テスト衛生チェック `scripts/check-test-hygiene.mjs`
 
@@ -1009,17 +1014,92 @@ scripts/verify-agent-mcp.mjs:91   raw-element-id    callTool(client, 'center_cel
 
 許可は 3 通り。`scripts/test-hygiene.config.json` にファイル＋ルール＋理由を書く（UI 専用スクリプトの `sleep` など）、行末に `// hygiene-allow: raw-sleep`、ファイル先頭に `// hygiene-allow-file: raw-sleep`。理由の無い許可は書かない。コメントと文字列は走査前にマスクするので、コメント内の日本語や id は誤検出しない。
 
-### 検証（Phase 14 時点）
+### 検証（全項目・2026-12-10）
 
 | 検証 | 結果 |
 |---|---|
 | `tsc` / `build` | exit 0 |
-| `check:contract` | `contract: OK（29 tools / protocol 2）` |
-| `lint:test` | `test-hygiene: OK（13 ファイル）` |
-| `test:unit` | 10 / 10 pass |
-| `verify:capabilities` / `verify:authoring` / `verify:eval` / `verify:export` / `verify:export-ui` / `verify:mcp` | すべて exit 0 |
+| `check:contract` | `contract: OK（30 tools / protocol 2）` |
+| `lint:test` | `test-hygiene: OK（17 ファイル）` |
+| `test:unit` | 17 / 17 pass |
+| `verify:capabilities` / `verify:authoring` / `verify:dynamic` / `verify:delete` / `verify:eval` / `verify:export` / `verify:export-static` / `verify:session` / `verify:export-ui` / `verify:mcp` / `verify:csf` / `verify:locale` / `verify:drill` / `verify:lod` | すべて exit 0 |
 
 通し E2E で落ちていた 4 箇所は、いずれもコード判定・二重 JSON 展開・`freshFind`・`exportText` に置き換わり、文言や操作順に依存しなくなった。
+
+## Phase 15（2026-12-10）: 仕様上の制限 6 点を設計側で解消する
+
+表層の回避ではなく、DSL・実行モデル・保存形式として直した。既存ツールの name / schema / 順序は変えず、追加は末尾・任意引数だけ。旗の既定 off も維持する。
+
+### 1. 動的 story の DSL とランタイム
+
+JSON story spec に次のキーを追加した。任意 JS は評価せず、許可した形だけを解釈する。
+
+| キー | 意味 |
+|---|---|
+| `state` | 初期状態（`string` / `number` / `boolean` / `null` のスカラー） |
+| `when` | 条件式（`key` / `!key` / `key == literal` / `key != literal`）。偽ならノードを描画しない |
+| `bind` | テキストを state に束縛（`bind.key` と任意の `format`） |
+| `on` | `click` 等の action。`set` / `toggle` / `navigate` / `copy` / `fetch` のみ |
+
+- ランタイムは `src/stories/specRuntime.tsx` の `RuntimeProvider`。状態はセル内で完結し、ページの storage には書かない
+- `fetch` は `STORYCANVAS_ALLOW_ORIGINS` の origin（および同一 origin）だけを GET / POST で許可し、timeout と応答サイズ上限を持つ。`javascript:` URL・任意式・未知 action は `E_INVALID_SPEC` で拒否する
+- `mode: "tsx"` は ALLOW_CODE_GEN のときだけ、固定テンプレート（`useState` + イベントハンドラ + `when` 条件）を生成する。生成後も spec と同じ検証を通す
+- TSX / CSF の既存 story は従来どおり静的 JSX で、DSL は JSON spec のみ
+
+### 2. DOM 無しで完結する export
+
+`src/export/static.ts` の `StyleResolver`（static 実装）が StorySpec / StoryMeta とテーマトークンから `ExportModel` を組み立てる。10 形式のアダプタは DOM に依存しないため、未描画 story でも全形式を生成できる。
+
+- `export_component` / `export_to_files` に `mode: auto | live | static` を追加（既定 auto）。auto は「キャンバスに描画済みなら live、そうでなければ static」
+- `export_to_files` は接続ページが無いとき、サーバー側で `src/stories/generated/<id>.story.json` を読んで static 生成する（`source: server`）。ページが落ちていても 10 秒待たずに完結する
+- static は初期状態の `when` / `bind` を反映し、`on` は出力せず注記する。live との差（computed style の近似、操作の欠落）は `notes` に残す
+- DOM を必要とするのは live キャプチャ（`[data-sc-key]` と `.sc-frame-content` の computed style）だけで、static 経路は Node でも動く
+
+### 3. 生成 story の削除
+
+`delete_story`（server scope）を追加した。対象は `gen-` で始まる生成 story の `.story.json` / `.story.tsx` のみ。
+
+- `STORYCANVAS_ALLOW_WRITE=1` が必要。既定は `dryRun: true` で対象ファイルを返すだけ
+- 手書き story は `E_FORBIDDEN_PATH`、未作成は `E_NOT_FOUND`。パスは `resolveWritePath` を通す
+- 削除後は glob ホストを invalidate し、既定で full reload して registry / layout から消す。監査ログにも記録する
+- CLI は `delete-story <id> [--write]`（`--write` が無ければ dryRun）
+
+### 4. full reload 後の状態復元
+
+選択・セル編集（`nodeEdits`）・フィルタ（`query` / `tags`）を `sessionStorage` の `storycanvas.session.v2` に退避し、起動時に復元する。
+
+- 同じ origin + pathname（project）・同じ story 集合・同じ URL シグネチャ（`q` / `tags` を除く `mode` / `vrt` / `n` 等）のときだけ復元する。URL に `q` / `tags` がある場合は URL を優先し、`vrt` や `bench` など別の検証 URL へ古いフィルタを持ち込まない
+- 壊れた JSON・version 不一致・型不一致は捨てて storage からも削除する。復元待ちの間は保存しない
+- 選択は DOM マウント後に `selectKeys` で戻し、対象セルが存在しない場合は諦めてユーザー操作を上書きしない
+
+### 5. eval の隔離
+
+- `eval_page`: `sandbox="allow-scripts"` のみ（same-origin なし）の非表示 iframe で実行する。opaque origin のため親の `document` / `localStorage` / cookie には触れず、CSP（`default-src 'none'` / `connect-src 'none'`）で network も塞ぐ。結果は nonce 付き `postMessage` で返し、timeout 時は iframe を破棄する
+- `eval_node`: worker_threads + `vm` コンテキストで実行する。既定では `require` / `process` / `fetch` を渡さず、`codeGeneration: { strings: false, wasm: false }` で `Function` / `eval` を塞ぐ。`allow: ["fs" | "net" | "child" | "os" | "process"]` を指定したときだけ該当機能を注入する（`process` は cwd / env / platform 等の限定シム）。worker は 128MB 上限・timeout で terminate する
+- 残存リスク: `vm` はセキュリティ境界ではなく、`allow` で渡したホスト機能は制限なく使える。`eval_page` の iframe は CPU を占有するコードを timeout まで走らせられ、メモリ上限はブラウザプロセス側。旗は既定 off のまま
+
+### 6. UI 検証の属性化
+
+Export パネル・Toolbar・Marks パネルに `data-testid` / `data-format` を付けた。`verify-export-ui` は文言・固定 sleep をやめ、属性セレクタと `waitFor` で生成完了を待つ。`scripts/test-hygiene.config.json` から `verify-export-ui` の例外（raw-sleep / ja-message-match）を削除した。
+
+### 検証（2026-12-10）
+
+| 検証 | 結果 |
+|---|---|
+| `verify:dynamic` | DSL の toggle / when / bind / fetch 表示と不正 action の `E_INVALID_SPEC` |
+| `verify:export-static` | 未描画 story から 10 形式が非空、`auto:static` / `source:server` / 初期 `when`・`bind` / handler 無し |
+| `verify:delete` | dryRun 非削除、手書き `E_FORBIDDEN_PATH`、削除後の full reload と registry 除去 |
+| `verify:session` | full reload 後の selection / filter / query 一致、壊れた JSON の破棄と再保存 |
+| `verify:eval` | page 隔離（parent DOM / localStorage / network）、node 既定で require / process / fetch 無し、allow 時の fs、timeout |
+| `verify:export-ui` | 10 形式を data-testid / data-format で照合、固定 sleep 無し |
+| `verify:kpi` | 全 6 ゲート true（VRT 中央値 7.4 s / DOM 67.4 fps / stress3000 で pending 0・lod 維持 / full reload 後も同一 boot） |
+
+残る制約:
+
+- static export の style はテーマトークン由来の近似で、live の computed style と一致しない（差は notes に記載）
+- TSX / CSF story は `staticSource` を持たないため、明示的な `static` は `E_DISABLED`、`auto` は live のまま
+- ページ能力のキャッシュが古い場合、`export_to_files` が一度だけページ timeout を待つことがある（その後 server fallback）
+- `vm` / iframe は「事故防止 + 明示許可」の設計で、悪意あるコードに対する完全なサンドボックスではない
 
 ## 既知の制約
 

@@ -1,7 +1,7 @@
 import type { StoryMeta } from '../stories/types';
 import { kebabCase, pascalCase } from './naming';
-import { propSpecs, toJsonValue } from './serialize';
-import type { ExportModel, ExportNode, ExportVariant, JsonValue } from './types';
+import { argsRecord, propSpecs } from './serialize';
+import type { ExportModel, ExportNode, ExportVariant } from './types';
 
 const SKIP_TAGS = new Set(['script', 'style', 'link', 'meta', 'head', 'template', 'noscript', 'title', 'base']);
 const PRESERVE_TEXT = new Set(['pre', 'code', 'textarea']);
@@ -229,14 +229,7 @@ export function buildExportModel(
   const widths = [...new Set(mine.map((i) => i.width))].sort((a, b) => a - b);
   const storySlug = kebabCase(meta.id) || 'story';
   const variants: ExportVariant[] = meta.variants.map((variant) => {
-    const args: Record<string, JsonValue> = {};
-    const dropped: string[] = [];
-    for (const [name, raw] of Object.entries(variant.props ?? {})) {
-      const value = toJsonValue(raw);
-      if (value === undefined) dropped.push(name);
-      else args[name] = value;
-    }
-    if (dropped.length) notes.push(`variant ${variant.id}: JSON 化できない引数を除外 (${dropped.join(', ')})`);
+    const args = argsRecord(variant.props, notes, variant.id);
 
     const inst = pickInstance(mine, variant.id);
     let tree: ExportNode | null = null;
@@ -278,6 +271,7 @@ export function buildExportModel(
     description: meta.description,
     tags: [...meta.tags],
     source: meta.sourcePath,
+    mode: 'live',
     height: meta.height,
     props: propSpecs(variants),
     variants,

@@ -1,8 +1,17 @@
 import type { ComponentType, ReactNode } from 'react';
 import type { Rect } from '../canvas/adapter';
+import type { MarkupNode, StateScalar } from '../scaffold/spec.ts';
 
 export type Theme = 'light' | 'dark';
 export type Backdrop = 'gradient' | 'image';
+
+/** JSON spec から来た story だけが持つ、DOM 無しで export するための素材。 */
+export interface StaticStorySource {
+  markup: MarkupNode;
+  state?: Record<string, StateScalar>;
+  /** 各 variant の markup（省略時は markup と同じ）。 */
+  variants?: Record<string, MarkupNode>;
+}
 
 export interface VariantSpec<P> {
   id: string;
@@ -38,6 +47,8 @@ export interface StoryMeta<P = any> {
   description?: string;
   /** エクスポートに載せるソースの相対パス。 */
   sourcePath?: string;
+  /** DOM を描画しなくても export できる JSON story の素材。 */
+  staticSource?: StaticStorySource;
   render?: (props: P, ctx: StoryContext) => ReactNode;
 }
 

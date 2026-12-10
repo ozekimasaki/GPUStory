@@ -37,14 +37,50 @@ export async function run(ego, _args, opts = {}) {
     const pageOk = await call('eval_page', { code: 'const doubled = 21 * 2; return { answer: doubled, keys: Object.keys(window).length > 0 };' });
     checks.pageEval = !pageOk.isError && pageOk.json?.answer === 42 && pageOk.json?.keys === true;
 
+    // 親ページの DOM / localStorage / network には届かない。
+    const pageIso = await call('eval_page', {
+      code: `
+        let parentDoc = 'leak', storage = 'leak', net = 'leak';
+        try { if (window.parent.document) parentDoc = 'leak'; } catch { parentDoc = 'blocked'; }
+        try { localStorage.getItem('x'); } catch { storage = 'blocked'; }
+        try { await fetch(${JSON.stringify(`${server.base}/capabilities`)}); net = 'leak'; } catch { net = 'blocked'; }
+        return { origin: location.origin, parentDoc, storage, net };`,
+    });
+    checks.pageIsolation =
+      !pageIso.isError &&
+      pageIso.json?.origin === 'null' &&
+      pageIso.json?.parentDoc === 'blocked' &&
+      pageIso.json?.storage === 'blocked' &&
+      pageIso.json?.net === 'blocked';
+    if (!checks.pageIsolation) console.log('pageIsolation', pageIso.text.slice(0, 400));
+
     const pageTimeout = await call('eval_page', { code: 'await new Promise((r) => setTimeout(r, 5000)); return 1;', timeoutMs: 300 });
     await expectErrorCode(pageTimeout, ERROR_CODES.TIMEOUT, { label: 'eval_page timeout' });
     checks.pageTimeout = true;
 
+    // 既定では require / process / fetch が存在しない。
+    const nodeIso = await call('eval_node', {
+      code: 'return { require: typeof require, process: typeof process, fetch: typeof fetch };',
+    });
+    checks.nodeIsolation =
+      !nodeIso.isError &&
+      nodeIso.json?.require === 'undefined' &&
+      nodeIso.json?.process === 'undefined' &&
+      nodeIso.json?.fetch === 'undefined';
+    if (!checks.nodeIsolation) console.log('nodeIsolation', nodeIso.text.slice(0, 400));
+
+    const nodeFsBlocked = await call('eval_node', {
+      code: 'const fs = require("node:fs"); return typeof fs.readFileSync;',
+    });
+    await expectErrorCode(nodeFsBlocked, ERROR_CODES.EXECUTION_FAILED, { label: 'eval_node fs blocked' });
+    checks.nodeFsBlocked = true;
+
     const nodeOk = await call('eval_node', {
       code: 'const fs = require("node:fs"); return { sum: 1 + 2, cwd: process.cwd(), pkg: fs.existsSync("package.json") };',
+      allow: ['fs', 'process'],
     });
-    checks.nodeEval = !nodeOk.isError && nodeOk.json?.sum === 3 && nodeOk.json?.pkg === true;
+    checks.nodeEval = !nodeOk.isError && nodeOk.json?.sum === 3 && nodeOk.json?.pkg === true && typeof nodeOk.json?.cwd === 'string';
+    if (!checks.nodeEval) console.log('nodeEval', nodeOk.text.slice(0, 400));
 
     const started = Date.now();
     const nodeTimeout = await call('eval_node', { code: 'while (true) {}', timeoutMs: 1200 });

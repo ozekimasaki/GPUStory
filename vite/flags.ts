@@ -6,6 +6,8 @@ export interface WorkspaceFlags extends ServerCapabilityState {
   roots: string[];
   exportDir: string;
   origins: string[];
+  /** JSON story の fetch / navigate が接続してよい外部 origin。 */
+  fetchOrigins: string[];
   audit: boolean;
 }
 
@@ -43,6 +45,7 @@ export function readWorkspaceFlags(root: string, mode: string): WorkspaceFlags {
     origins: csv(env.STORYCANVAS_ALLOW_ORIGINS).length
       ? csv(env.STORYCANVAS_ALLOW_ORIGINS)
       : ['http://localhost:5174', 'http://127.0.0.1:5174'],
+    fetchOrigins: csv(env.STORYCANVAS_FETCH_ORIGINS),
     audit: on(env.STORYCANVAS_AUDIT),
   };
 }
@@ -60,6 +63,7 @@ export function defaultWorkspaceState(): WorkspaceState {
       roots: [...DEFAULT_ROOTS],
       exportDir: 'out/exports',
       origins: ['http://localhost:5174', 'http://127.0.0.1:5174'],
+      fetchOrigins: [],
       audit: false,
     },
     pageCaps: null,

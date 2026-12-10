@@ -79,13 +79,22 @@ export function ExportPanel({ instances, onClose }: ExportPanelProps) {
   return (
     <section
       aria-label="コンポーネントとして保存"
+      data-testid="export-panel"
+      data-format={activeFormat?.id ?? ''}
+      data-files={files.length}
       className="fixed right-3 top-14 z-20 flex max-h-[78vh] w-[26rem] flex-col gap-2 rounded-lg border p-3 text-xs shadow-lg"
       style={{ background: 'light-dark(#ffffff, #16161a)', borderColor: 'light-dark(#e4e4e7, #2c2c31)' }}
     >
       <div className="flex items-center gap-2">
         <h2 className="text-xs font-semibold">Export</h2>
         <span className="font-mono text-[10px] text-[light-dark(#71717a,#a1a1aa)]">{activeFormat?.extension}</span>
-        <button type="button" aria-label="閉じる" onClick={onClose} className="ml-auto rounded p-1 hover:bg-[light-dark(#f4f4f5,#27272a)]">
+        <button
+          type="button"
+          aria-label="閉じる"
+          data-testid="export-close"
+          onClick={onClose}
+          className="ml-auto rounded p-1 hover:bg-[light-dark(#f4f4f5,#27272a)]"
+        >
           <X size={12} aria-hidden />
         </button>
       </div>
@@ -95,6 +104,7 @@ export function ExportPanel({ instances, onClose }: ExportPanelProps) {
         <select
           value={activeStory}
           aria-label="保存するストーリー"
+          data-testid="export-story"
           onChange={(e) => {
             setStoryId(e.target.value);
             setFiles([]);
@@ -118,6 +128,7 @@ export function ExportPanel({ instances, onClose }: ExportPanelProps) {
         <select
           value={activeFormat?.id}
           aria-label="保存形式"
+          data-testid="export-format"
           onChange={(e) => {
             setFormatId(e.target.value);
             setFiles([]);
@@ -134,6 +145,7 @@ export function ExportPanel({ instances, onClose }: ExportPanelProps) {
         </select>
         <button
           type="button"
+          data-testid="export-generate"
           onClick={generate}
           className="h-7 shrink-0 rounded border px-2 font-medium"
           style={{ borderColor: 'light-dark(#e4e4e7,#2c2c31)' }}
@@ -148,7 +160,11 @@ export function ExportPanel({ instances, onClose }: ExportPanelProps) {
           {activeFormat.dependencies.length > 0 && ` / 依存: ${activeFormat.dependencies.map((d) => d.name).join(', ')}`}
         </p>
       )}
-      {error && <p className="text-[10px] text-[light-dark(#991b1b,#f87171)]">{error}</p>}
+      {error && (
+        <p data-testid="export-error" className="text-[10px] text-[light-dark(#991b1b,#f87171)]">
+          {error}
+        </p>
+      )}
 
       {model && model.notes.length > 0 && (
         <ul className="max-h-20 overflow-y-auto rounded bg-[light-dark(#fffbeb,#2a2110)] px-2 py-1 text-[10px] text-[light-dark(#92400e,#fbbf24)]">
@@ -165,6 +181,9 @@ export function ExportPanel({ instances, onClose }: ExportPanelProps) {
               <button
                 key={f.path}
                 type="button"
+                data-testid={`export-file-${f.path}`}
+                data-format={activeFormat.id}
+                aria-pressed={i === preview}
                 onClick={() => setPreview(i)}
                 className={`rounded border px-1.5 py-0.5 font-mono text-[10px] ${
                   i === preview ? 'bg-[light-dark(#18181b,#fafafa)] text-[light-dark(#fafafa,#18181b)]' : ''
@@ -177,6 +196,7 @@ export function ExportPanel({ instances, onClose }: ExportPanelProps) {
             <button
               type="button"
               aria-label="生成したファイルをすべて保存"
+              data-testid="export-save-all"
               title="生成したファイルをすべて保存（同一名の衝突回避のため形式名を前置）"
               onClick={() => files.forEach((f) => saveBlob(`${activeFormat.id}__${f.path}`, f.content, mime(f.language)))}
               className="ml-auto rounded p-1 hover:bg-[light-dark(#f4f4f5,#27272a)]"
@@ -194,6 +214,7 @@ export function ExportPanel({ instances, onClose }: ExportPanelProps) {
                 <button
                   type="button"
                   aria-label="表示中の内容をコピー"
+                  data-testid="export-copy"
                   onClick={() => void navigator.clipboard.writeText(current.content)}
                   className="ml-auto rounded p-1 hover:bg-[light-dark(#f4f4f5,#27272a)]"
                 >
@@ -202,6 +223,7 @@ export function ExportPanel({ instances, onClose }: ExportPanelProps) {
                 <button
                   type="button"
                   aria-label="表示中の内容を保存"
+                  data-testid="export-save"
                   onClick={() => saveBlob(current.path, current.content, mime(current.language))}
                   className="rounded p-1 hover:bg-[light-dark(#f4f4f5,#27272a)]"
                 >
@@ -209,6 +231,8 @@ export function ExportPanel({ instances, onClose }: ExportPanelProps) {
                 </button>
               </div>
               <pre
+                data-testid="export-preview"
+                data-format={activeFormat.id}
                 className="max-h-[42vh] flex-1 overflow-auto rounded border p-2 font-mono text-[10px] leading-4"
                 style={{ borderColor: 'light-dark(#e4e4e7,#2c2c31)', background: 'light-dark(#fafafa,#101013)' }}
               >

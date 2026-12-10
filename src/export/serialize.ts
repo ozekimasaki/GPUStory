@@ -32,6 +32,23 @@ export function toJsonValue(value: unknown, depth = 0, seen: WeakSet<object> = n
   return out;
 }
 
+/** variant の props を JSON 可能な args へ。落とした引数は notes に残す。 */
+export function argsRecord(
+  props: Record<string, unknown> | undefined,
+  notes: string[],
+  variantId: string,
+): Record<string, JsonValue> {
+  const args: Record<string, JsonValue> = {};
+  const dropped: string[] = [];
+  for (const [name, raw] of Object.entries(props ?? {})) {
+    const value = toJsonValue(raw);
+    if (value === undefined) dropped.push(name);
+    else args[name] = value;
+  }
+  if (dropped.length) notes.push(`variant ${variantId}: JSON 化できない引数を除外 (${dropped.join(', ')})`);
+  return args;
+}
+
 export function jsonType(value: JsonValue): ExportPropType {
   if (value === null) return 'null';
   if (Array.isArray(value)) return 'array';

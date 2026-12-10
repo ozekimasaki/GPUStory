@@ -47,7 +47,7 @@ export interface PageCaps {
 }
 
 export interface ExportHook {
-  build(storyId: string): ExportModel;
+  build(storyId: string, mode?: 'auto' | 'live' | 'static'): ExportModel;
   formats(): ExportFormatInfo[];
   generate(model: ExportModel, formatId: string): ExportFile[];
 }
@@ -90,6 +90,8 @@ export interface ServerCaps {
   patch(path: string, body: unknown): Promise<HttpResult>;
   del(path: string): Promise<HttpResult>;
   requestPage(req: AgentRequest, timeoutMs?: number): Promise<AgentResult>;
+  /** サーバーの能力（page が null ならタブ未接続）。未実装の環境では省略される。 */
+  capabilities?(opts?: { refresh?: boolean }): Promise<{ page?: unknown } | null>;
   /** shell を介さずに外部コマンドを起動する。 */
   run(cmd: string, args: string[], opts?: { input?: string; timeout?: number }): Promise<RunResult>;
   newId(): string;
@@ -675,7 +677,7 @@ const AUTHORING_TOOLS: ToolDef[] = [
   pageTool({
     name: 'export_component',
     description:
-      'ストーリーを live DOM から捕捉し、指定形式（既定 react）のコンポーネントファイルを返す。ファイル書き込みはしない。all:true で全 10 形式。',
+      'ストーリーをコンポーネントファイルに変換する（既定 react、all:true で全 10 形式）。mode:auto は描画済みセルがあれば live DOM、無ければ JSON spec から static。ファイル書き込みはしない。',
     parameters: {
       type: 'object',
       properties: {
@@ -683,6 +685,11 @@ const AUTHORING_TOOLS: ToolDef[] = [
         formatId: { type: 'string', description: '単一形式。省略時 react' },
         formats: { type: 'array', items: { type: 'string' } },
         all: { type: 'boolean', description: 'true なら登録済み全形式' },
+        mode: {
+          type: 'string',
+          enum: ['auto', 'live', 'static'],
+          description: '既定 auto。static は描画済み DOM を使わない（JSON spec の story のみ）',
+        },
       },
       required: ['storyId'],
     },
@@ -691,13 +698,15 @@ const AUTHORING_TOOLS: ToolDef[] = [
     run(args, caps) {
       const storyId = str(args.storyId);
       if (!storyId) return fail('storyId が必要です', ERROR_CODES.INVALID_ARGUMENT);
+      const mode = args.mode === 'live' || args.mode === 'static' ? args.mode : 'auto';
       const hook = caps.export;
       if (!hook) return fail('export は利用できません（ページの export provider が未登録です）', ERROR_CODES.DISABLED);
       let model: ExportModel;
       try {
-        model = hook.build(storyId);
+        model = hook.build(storyId, mode);
       } catch (e) {
-        return fail(`export model を構築できません: ${String(e instanceof Error ? e.message : e)}`, ERROR_CODES.EXECUTION_FAILED);
+        const message = String(e instanceof Error ? e.message : e);
+        return fail(`export model を構築できません: ${message}`, errorCodeOf(e) ?? ERROR_CODES.EXECUTION_FAILED);
       }
       const available = hook.formats();
       const known = new Set(available.map((f) => f.id));
@@ -724,18 +733,19 @@ const AUTHORING_TOOLS: ToolDef[] = [
         JSON.stringify({
           storyId: model.storyId,
           componentName: model.componentName,
+          mode: model.mode ?? 'live',
           formats: available,
           notes: model.notes,
           output,
         }),
-        `export: ${requested.join(',')}（${output.reduce((a, o) => a + o.files.length, 0)} ファイル）`,
+        `export: ${requested.join(',')}（${output.reduce((a, o) => a + o.files.length, 0)} ファイル, ${model.mode ?? 'live'}）`,
       );
     },
   }),
   pageTool({
     name: 'eval_page',
     description:
-      'ページ（ブラウザ）で任意の JS を AsyncFunction として実行する。STORYCANVAS_ALLOW_EVAL_PAGE=1 と接続中ページの対応が必要。サンドボックスではない。',
+      'sandbox iframe（allow-scripts のみ・opaque origin）で任意の JS を AsyncFunction として実行する。親ページの DOM / localStorage / cookie には触れず、network も CSP で遮断。STORYCANVAS_ALLOW_EVAL_PAGE=1 と接続中ページの対応が必要。',
     parameters: {
       type: 'object',
       properties: {
@@ -925,7 +935,7 @@ const AUTHORING_TOOLS: ToolDef[] = [
   serverTool({
     name: 'export_to_files',
     description:
-      'export_component の結果をプロジェクト内（既定 out/exports/<story>/<format>/）へ書き出す。書込許可が必要。既定 overwrite:false。',
+      'export_component の結果をプロジェクト内（既定 out/exports/<story>/<format>/）へ書き出す。書込許可が必要。既定 overwrite:false。mode:auto/static はページが無くても JSON spec から生成する。',
     parameters: {
       type: 'object',
       properties: {
@@ -933,6 +943,11 @@ const AUTHORING_TOOLS: ToolDef[] = [
         formatId: { type: 'string' },
         formats: { type: 'array', items: { type: 'string' } },
         all: { type: 'boolean' },
+        mode: {
+          type: 'string',
+          enum: ['auto', 'live', 'static'],
+          description: '既定 auto。ページ未接続時は static（JSON spec の story のみ）',
+        },
         outDir: { type: 'string', description: '書き出し先ディレクトリ（許可ルート配下）' },
         overwrite: { type: 'boolean', description: '既定 false' },
       },
@@ -943,18 +958,50 @@ const AUTHORING_TOOLS: ToolDef[] = [
     async run(args, caps) {
       const storyId = str(args.storyId);
       if (!storyId) return fail('storyId が必要です', ERROR_CODES.INVALID_ARGUMENT);
-      const page = await pageCall(caps, 'export_component', {
+      const mode = args.mode === 'live' || args.mode === 'static' ? args.mode : 'auto';
+      const requested = {
         storyId,
+        mode,
         ...(args.all === true ? { all: true } : {}),
         ...(Array.isArray(args.formats) ? { formats: args.formats } : {}),
         ...(typeof args.formatId === 'string' ? { formatId: args.formatId } : {}),
-      });
-      if (!page.ok) return page;
-      let parsed: { output?: { formatId: string; files: ExportFile[] }[] };
-      try {
-        parsed = JSON.parse(page.text) as typeof parsed;
-      } catch {
-        return fail('export_component の出力を解釈できません', ERROR_CODES.PAGE_ERROR);
+      };
+      type ExportPageResult = { mode?: string; notes?: string[]; output?: { formatId: string; files: ExportFile[] }[] };
+      const fromServer = async (): Promise<{ body?: ExportPageResult; error?: ToolResult }> => {
+        const r = await caps.post('/export/static', requested);
+        if (r.status === 200 && r.body && typeof r.body === 'object') return { body: r.body as ExportPageResult };
+        // 404/400/413/422 は server 側で確定した失敗。ページ転送で上書きしない。
+        if ([400, 404, 413, 422].includes(r.status)) return { error: httpFail(r) };
+        return {};
+      };
+      let parsed: ExportPageResult | null = null;
+      let source: 'page' | 'server' = 'page';
+      // ページが繋がっていなければ、静的モードは server 側（JSON spec）で生成する。
+      const info = caps.capabilities ? await caps.capabilities().catch(() => null) : null;
+      if (mode !== 'live' && !info?.page) {
+        const server = await fromServer();
+        if (server.error) return server.error;
+        parsed = server.body ?? null;
+        if (parsed) source = 'server';
+      }
+      if (!parsed) {
+        const page = await pageCall(caps, 'export_component', requested);
+        const recoverable =
+          page.code === ERROR_CODES.NO_PAGE || page.code === ERROR_CODES.TIMEOUT || page.code === ERROR_CODES.PAGE_ERROR;
+        if (!page.ok && mode !== 'live' && recoverable) {
+          const server = await fromServer();
+          if (server.error) return server.error;
+          parsed = server.body ?? null;
+          if (parsed) source = 'server';
+          else return page;
+        } else if (!page.ok) return page;
+        if (!parsed) {
+          try {
+            parsed = JSON.parse(page.text) as ExportPageResult;
+          } catch {
+            return fail('export_component の出力を解釈できません', ERROR_CODES.PAGE_ERROR);
+          }
+        }
       }
       let base = str(args.outDir);
       if (!base) {
@@ -982,8 +1029,15 @@ const AUTHORING_TOOLS: ToolDef[] = [
         }
       }
       return done(
-        JSON.stringify({ storyId, outDir: root, files: written }),
-        `export_to_files: ${written.length} ファイル → ${root}`,
+        JSON.stringify({
+          storyId,
+          outDir: root,
+          mode: parsed.mode ?? 'live',
+          source,
+          notes: parsed.notes ?? [],
+          files: written,
+        }),
+        `export_to_files: ${written.length} ファイル → ${root}（${parsed.mode ?? 'live'}${source === 'server' ? ', server' : ''}）`,
       );
     },
   }),
@@ -1053,12 +1107,17 @@ const AUTHORING_TOOLS: ToolDef[] = [
   serverTool({
     name: 'eval_node',
     description:
-      'dev サーバーの worker_threads で任意の Node JS を実行する。STORYCANVAS_ALLOW_EVAL_NODE=1 が必要。サンドボックスではない。既定 5 秒でタイムアウト。',
+      'dev サーバーの worker_threads + vm で Node JS を実行する。require / process / fetch は既定で存在せず、allow で明示許可した機能だけ注入する（128MB / 既定 5 秒）。vm はセキュリティ境界ではない。STORYCANVAS_ALLOW_EVAL_NODE=1 が必要。',
     parameters: {
       type: 'object',
       properties: {
-        code: { type: 'string', description: 'CommonJS 風のコード。最後の式または return の値が返る' },
+        code: { type: 'string', description: 'AsyncFunction の本体。return の値が JSON で返る' },
         timeoutMs: { type: 'number', description: '1000〜30000（既定 5000）' },
+        allow: {
+          type: 'array',
+          items: { type: 'string', enum: ['fs', 'net', 'child', 'os', 'process'] },
+          description: '許可する機能。fs=ファイル, net=Socket/HTTP, child=子プロセス, os=OS 情報, process=限定 process',
+        },
       },
       required: ['code'],
     },
@@ -1068,10 +1127,37 @@ const AUTHORING_TOOLS: ToolDef[] = [
       const code = str(args.code);
       if (!code) return fail('code が必要です', ERROR_CODES.INVALID_ARGUMENT);
       const timeoutMs = Math.min(30000, Math.max(1000, Math.round(num(args.timeoutMs, 5000))));
-      const r = await caps.post('/eval', { code, timeoutMs });
+      const allow = Array.isArray(args.allow)
+        ? args.allow.filter((a): a is string => typeof a === 'string' && ['fs', 'net', 'child', 'os', 'process'].includes(a))
+        : [];
+      const r = await caps.post('/eval', { code, timeoutMs, allow });
       if (r.status !== 200) return httpFail(r);
       const body = r.body as { ok?: boolean; error?: string; code?: unknown } | null;
       return body?.ok === false ? evalFail(body) : done(JSON.stringify(body), 'eval_node: ok');
+    },
+  }),
+  serverTool({
+    name: 'delete_story',
+    description:
+      '生成 story（gen- で始まる JSON/TSX）をファイルごと削除する。STORYCANVAS_ALLOW_WRITE=1 が必要。既定 dryRun:true。手書き story は対象外。',
+    parameters: {
+      type: 'object',
+      properties: {
+        storyId: { type: 'string', description: 'gen- で始まる生成 story の id' },
+        dryRun: { type: 'boolean', description: '既定 true（対象ファイルの確認だけ）' },
+        reload: { type: 'boolean', description: '削除後に full reload する（既定 true）' },
+      },
+      required: ['storyId'],
+    },
+    scope: 'server',
+    ai: true,
+    async run(args, caps) {
+      const storyId = str(args.storyId);
+      if (!storyId) return fail('storyId が必要です', ERROR_CODES.INVALID_ARGUMENT);
+      const dryRun = args.dryRun !== false;
+      const r = await caps.post('/scaffold/delete', { storyId, dryRun, reload: args.reload !== false });
+      if (r.status !== 200) return httpFail(r);
+      return done(JSON.stringify(r.body), `delete_story: ${storyId}（${dryRun ? 'dry-run' : '削除'}）`);
     },
   }),
 ];

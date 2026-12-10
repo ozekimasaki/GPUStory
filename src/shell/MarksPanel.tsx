@@ -40,6 +40,8 @@ export function MarksPanel({ marks, canTarget, onAdd, onRemove, onResolved, onCl
   return (
     <section
       aria-label="注釈"
+      data-testid="marks-panel"
+      data-open={open.length}
       className="fixed left-3 top-14 z-20 flex max-h-[60vh] w-80 flex-col gap-2 rounded-lg border p-3 text-xs shadow-lg"
       style={{ background: 'light-dark(#ffffff, #16161a)', borderColor: 'light-dark(#e4e4e7, #2c2c31)' }}
     >
@@ -51,12 +53,19 @@ export function MarksPanel({ marks, canTarget, onAdd, onRemove, onResolved, onCl
         <button
           type="button"
           aria-label="markdown をコピー"
+          data-testid="marks-copy"
           onClick={() => navigator.clipboard.writeText(marksMarkdown(marks))}
           className="ml-auto rounded p-1 hover:bg-[light-dark(#f4f4f5,#27272a)]"
         >
           <Copy size={12} aria-hidden />
         </button>
-        <button type="button" aria-label="閉じる" onClick={onClose} className="rounded p-1 hover:bg-[light-dark(#f4f4f5,#27272a)]">
+        <button
+          type="button"
+          aria-label="閉じる"
+          data-testid="marks-close"
+          onClick={onClose}
+          className="rounded p-1 hover:bg-[light-dark(#f4f4f5,#27272a)]"
+        >
           <X size={12} aria-hidden />
         </button>
       </div>
@@ -65,6 +74,7 @@ export function MarksPanel({ marks, canTarget, onAdd, onRemove, onResolved, onCl
         <select
           value={kind}
           aria-label="注釈の種類"
+          data-testid="marks-kind"
           onChange={(e) => setKind(e.target.value as MarkRecord['kind'])}
           className="h-7 rounded border bg-transparent px-1"
           style={{ borderColor: 'light-dark(#e4e4e7,#2c2c31)' }}
@@ -76,12 +86,14 @@ export function MarksPanel({ marks, canTarget, onAdd, onRemove, onResolved, onCl
           value={text}
           onChange={(e) => setText(e.target.value)}
           aria-label="注釈のテキスト"
+          data-testid="marks-text"
           placeholder={canTarget ? '選択中の要素に置く' : 'ビュー中央に置く'}
           className="h-7 flex-1 rounded border bg-transparent px-2 outline-none"
           style={{ borderColor: 'light-dark(#e4e4e7,#2c2c31)' }}
         />
         <button
           type="button"
+          data-testid="marks-add"
           onClick={() => void add()}
           className="h-7 rounded border px-2 font-medium"
           style={{ borderColor: 'light-dark(#e4e4e7,#2c2c31)' }}
@@ -96,6 +108,7 @@ export function MarksPanel({ marks, canTarget, onAdd, onRemove, onResolved, onCl
         {marks.map((m) => (
           <div
             key={m.id}
+            data-testid={`mark-item-${m.id}`}
             className={`flex items-start gap-1 rounded px-1.5 py-1 ${m.resolved ? 'opacity-60' : 'bg-[light-dark(#f4f4f5,#27272a)]'}`}
           >
             <span className="shrink-0 rounded bg-[light-dark(#f4f4f5,#27272a)] px-1 font-mono text-[10px]">{m.kind}</span>
@@ -105,6 +118,7 @@ export function MarksPanel({ marks, canTarget, onAdd, onRemove, onResolved, onCl
                 type="checkbox"
                 checked={!!m.resolved}
                 aria-label={`${m.id.slice(0, 8)} を解決済みにする`}
+                data-testid={`mark-resolve-${m.id}`}
                 onChange={(e) => void onResolved(m.id, e.target.checked)}
               />
               解決
@@ -112,6 +126,7 @@ export function MarksPanel({ marks, canTarget, onAdd, onRemove, onResolved, onCl
             <button
               type="button"
               aria-label={`${m.id.slice(0, 8)} を削除`}
+              data-testid={`mark-delete-${m.id}`}
               onClick={() => void onRemove(m.id)}
               className="shrink-0 rounded p-0.5 hover:bg-[light-dark(#f4f4f5,#27272a)]"
             >

@@ -40,7 +40,11 @@
     "verify:csf": "node scripts/run-ego.mjs scripts/verify-csf.mjs",
     "verify:locale": "node scripts/run-ego.mjs scripts/verify-locale.mjs",
     "verify:export": "node scripts/verify-export.mjs",
-    "verify:export-ui": "node scripts/run-ego.mjs scripts/verify-export-ui.mjs"
+    "verify:export-ui": "node scripts/run-ego.mjs scripts/verify-export-ui.mjs",
+    "verify:dynamic": "node scripts/run-ego.mjs scripts/verify-dynamic.mjs",
+    "verify:delete": "node scripts/run-ego.mjs scripts/verify-delete.mjs",
+    "verify:session": "node scripts/run-ego.mjs scripts/verify-session.mjs",
+    "verify:export-static": "node scripts/verify-export-static.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",

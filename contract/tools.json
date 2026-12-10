@@ -25,7 +25,7 @@
     "HTTP_ERROR": "E_HTTP_ERROR",
     "INTERNAL": "E_INTERNAL"
   },
-  "toolCount": 29,
+  "toolCount": 30,
   "tools": [
     {
       "name": "center_cell",
@@ -389,7 +389,7 @@
     },
     {
       "name": "export_component",
-      "description": "ストーリーを live DOM から捕捉し、指定形式（既定 react）のコンポーネントファイルを返す。ファイル書き込みはしない。all:true で全 10 形式。",
+      "description": "ストーリーをコンポーネントファイルに変換する（既定 react、all:true で全 10 形式）。mode:auto は描画済みセルがあれば live DOM、無ければ JSON spec から static。ファイル書き込みはしない。",
       "parameters": {
         "type": "object",
         "properties": {
@@ -409,6 +409,15 @@
           "all": {
             "type": "boolean",
             "description": "true なら登録済み全形式"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "live",
+              "static"
+            ],
+            "description": "既定 auto。static は描画済み DOM を使わない（JSON spec の story のみ）"
           }
         },
         "required": [
@@ -418,7 +427,7 @@
     },
     {
       "name": "eval_page",
-      "description": "ページ（ブラウザ）で任意の JS を AsyncFunction として実行する。STORYCANVAS_ALLOW_EVAL_PAGE=1 と接続中ページの対応が必要。サンドボックスではない。",
+      "description": "sandbox iframe（allow-scripts のみ・opaque origin）で任意の JS を AsyncFunction として実行する。親ページの DOM / localStorage / cookie には触れず、network も CSP で遮断。STORYCANVAS_ALLOW_EVAL_PAGE=1 と接続中ページの対応が必要。",
       "parameters": {
         "type": "object",
         "properties": {
@@ -580,7 +589,7 @@
     },
     {
       "name": "export_to_files",
-      "description": "export_component の結果をプロジェクト内（既定 out/exports/<story>/<format>/）へ書き出す。書込許可が必要。既定 overwrite:false。",
+      "description": "export_component の結果をプロジェクト内（既定 out/exports/<story>/<format>/）へ書き出す。書込許可が必要。既定 overwrite:false。mode:auto/static はページが無くても JSON spec から生成する。",
       "parameters": {
         "type": "object",
         "properties": {
@@ -598,6 +607,15 @@
           },
           "all": {
             "type": "boolean"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "live",
+              "static"
+            ],
+            "description": "既定 auto。ページ未接続時は static（JSON spec の story のみ）"
           },
           "outDir": {
             "type": "string",
@@ -674,21 +692,59 @@
     },
     {
       "name": "eval_node",
-      "description": "dev サーバーの worker_threads で任意の Node JS を実行する。STORYCANVAS_ALLOW_EVAL_NODE=1 が必要。サンドボックスではない。既定 5 秒でタイムアウト。",
+      "description": "dev サーバーの worker_threads + vm で Node JS を実行する。require / process / fetch は既定で存在せず、allow で明示許可した機能だけ注入する（128MB / 既定 5 秒）。vm はセキュリティ境界ではない。STORYCANVAS_ALLOW_EVAL_NODE=1 が必要。",
       "parameters": {
         "type": "object",
         "properties": {
           "code": {
             "type": "string",
-            "description": "CommonJS 風のコード。最後の式または return の値が返る"
+            "description": "AsyncFunction の本体。return の値が JSON で返る"
           },
           "timeoutMs": {
             "type": "number",
             "description": "1000〜30000（既定 5000）"
+          },
+          "allow": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "fs",
+                "net",
+                "child",
+                "os",
+                "process"
+              ]
+            },
+            "description": "許可する機能。fs=ファイル, net=Socket/HTTP, child=子プロセス, os=OS 情報, process=限定 process"
           }
         },
         "required": [
           "code"
+        ]
+      }
+    },
+    {
+      "name": "delete_story",
+      "description": "生成 story（gen- で始まる JSON/TSX）をファイルごと削除する。STORYCANVAS_ALLOW_WRITE=1 が必要。既定 dryRun:true。手書き story は対象外。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "storyId": {
+            "type": "string",
+            "description": "gen- で始まる生成 story の id"
+          },
+          "dryRun": {
+            "type": "boolean",
+            "description": "既定 true（対象ファイルの確認だけ）"
+          },
+          "reload": {
+            "type": "boolean",
+            "description": "削除後に full reload する（既定 true）"
+          }
+        },
+        "required": [
+          "storyId"
         ]
       }
     }

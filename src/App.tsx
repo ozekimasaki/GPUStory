@@ -18,6 +18,14 @@ import {
   type ElementEdit,
   type NodeEdit,
 } from './canvas/edits';
+import {
+  loadSessionSnapshot,
+  projectId,
+  saveSessionSnapshot,
+  SESSION_STATE_VERSION,
+  viewSignature,
+  type SessionSnapshot,
+} from './canvas/sessionState';
 import { StoryFrame } from './shell/StoryFrame';
 import { Toolbar, type ModeSetting } from './shell/Toolbar';
 import { StatusBar } from './shell/StatusBar';
@@ -238,6 +246,8 @@ export function App() {
   const [mutation, setMutation] = useState(0);
   const [busy, setBusy] = useState(false);
   const [selection, setSelection] = useState<Layer[]>([]);
+  const sessionRestoredRef = useRef(false);
+  const pendingSelectionRef = useRef<string[] | null>(null);
   const [drillPath, setDrillPath] = useState<Element[]>([]);
   const [openIds, setOpenIds] = useState<ReadonlySet<string>>(() => new Set<string>());
   const ctxRef = useRef<PluginContext | null>(null);
@@ -733,6 +743,63 @@ export function App() {
     setSelection([]);
     setDrillPath([]);
   }, []);
+
+  // full reload 後の復元。同じプロジェクト・同じ story 集合のときだけ sessionStorage を使う。
+  useEffect(() => {
+    if (sessionRestoredRef.current) return;
+    if (registry.stories.length === 0) return;
+    sessionRestoredRef.current = true;
+    const snap = loadSessionSnapshot(registry.stories.map((s) => s.id), viewSignature());
+    if (!snap) return;
+    // URL が明示しているフィルタを優先する。
+    if (!params.get('q') && !params.get('tags')) {
+      setQuery(snap.query);
+      setActiveTags(snap.tags);
+    }
+    if (Object.keys(snap.nodeEdits).length > 0) {
+      setNodeEdits((prev) => ({ ...snap.nodeEdits, ...prev }));
+    }
+    if (snap.selection.length > 0) pendingSelectionRef.current = snap.selection;
+  }, [registry]);
+
+  // 選択は DOM 要素に依存するため、該当セルがマウントされるまで選び直す。
+  useEffect(() => {
+    const keys = pendingSelectionRef.current;
+    if (!keys) return;
+    if (selectionRef.current.length > 0) {
+      pendingSelectionRef.current = null;
+      return;
+    }
+    if (selectKeys(keys) > 0) {
+      pendingSelectionRef.current = null;
+      return;
+    }
+    // フィルタ等でセル自体が存在しないなら諦める（あとからユーザー操作を上書きしない）。
+    if (!keys.some((k) => layout.instances.some((i) => i.key === k))) pendingSelectionRef.current = null;
+  }, [selectKeys, layout, mountCount, canvasEpoch]);
+
+  // 選択・セル編集・フィルタを sessionStorage へ退避する（復元待ちの間は書かない）。
+  useEffect(() => {
+    if (!sessionRestoredRef.current || pendingSelectionRef.current) return;
+    const selectionKeys = [
+      ...new Set(
+        selection
+          .map((layer) => (layer[0] ? keyOfNode(layer[0]) : null))
+          .filter((key): key is string => !!key),
+      ),
+    ];
+    const snapshot: SessionSnapshot = {
+      v: SESSION_STATE_VERSION,
+      project: projectId(),
+      view: viewSignature(),
+      stories: registry.stories.map((s) => s.id),
+      query,
+      tags: activeTags,
+      selection: selectionKeys,
+      nodeEdits,
+    };
+    saveSessionSnapshot(snapshot);
+  }, [registry, selection, query, activeTags, nodeEdits, keyOfNode]);
 
   const toggleTag = useCallback((t: string) => {
     setActiveTags((prev) => (prev.includes(t) ? prev.filter((x) => x !== t) : [...prev, t]));

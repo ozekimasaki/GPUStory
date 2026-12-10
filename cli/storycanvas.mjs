@@ -26,7 +26,8 @@ const USAGE = `storycanvas <command> [options]
   create-story <spec.json|json|@file> [--mode json|tsx] [--write] [--mount]
   add-variant <storyId> <variant.json|json|@file> [--write]
   create-component <spec.json|json|@file> [--write]
-  export-component <storyId> [--format react|... | --all] [--out dir]
+  delete-story <storyId> [--write]          生成 story を削除（既定 dry-run、gen- のみ）
+  export-component <storyId> [--format react|... | --all] [--mode auto|live|static] [--out dir]
   write-file <path> <text|@file> [--base64] [--overwrite]
   eval <code|@file> [--node] [--timeout ms]  任意 JS（要 STORYCANVAS_ALLOW_EVAL_*）
   ai chat <prompt...>                      AI に操作を指示（未設定ならモック）
@@ -240,6 +241,17 @@ try {
         });
       break;
     }
+    case 'delete-story': {
+      const [storyId] = rest;
+      if (!storyId) usage();
+      else
+        await call('delete_story', {
+          storyId,
+          dryRun: flags.write !== true,
+          ...(flags.reload === false ? { reload: false } : {}),
+        });
+      break;
+    }
     case 'export-component': {
       const [storyId] = rest;
       if (!storyId) usage();
@@ -247,6 +259,7 @@ try {
         await call('export_to_files', {
           storyId,
           ...(flags.all ? { all: true } : { formatId: flags.format ?? 'react' }),
+          ...(flags.mode ? { mode: flags.mode } : {}),
           outDir: flags.out,
           overwrite: flags.overwrite === true,
         });
@@ -254,6 +267,7 @@ try {
         await call('export_component', {
           storyId,
           ...(flags.all ? { all: true } : { formatId: flags.format ?? 'react' }),
+          ...(flags.mode ? { mode: flags.mode } : {}),
         });
       break;
     }

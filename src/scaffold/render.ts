@@ -59,6 +59,7 @@ export function renderJsonStory(spec: StorySpecInput): string {
 }
 
 export function renderStoryTsx(spec: StorySpecInput): string {
+  if (isDynamicStory(spec)) return renderDynamicStoryTsx(spec);
   const components = spec.variants.map((variant, i) => {
     const markup = variant.markup ?? spec.markup;
     if (!markup) throw new Error(`variant ${variant.id} の markup がありません`);
@@ -101,6 +102,66 @@ export function insertVariantTsx(source: string, variant: StoryVariantInput, ind
   }
   const line = variantLine(variant, index, true);
   return source.replace(VARIANT_END, `${line}\n    ${VARIANT_END}`);
+}
+
+function isDynamicNode(node: MarkupNode | undefined): boolean {
+  if (!node) return false;
+  if (node.when || node.on) return true;
+  return (node.children ?? []).some(isDynamicNode);
+}
+
+/** when / on を含む markup か（TSX の variant 追記では落とせないため検出に使う）。 */
+export function hasDynamicNodes(node: MarkupNode | undefined): boolean {
+  return isDynamicNode(node);
+}
+
+/** when / on / state を持つ story は、固定テンプレート（specRuntime）で useState とハンドラを生成する。 */
+export function isDynamicStory(spec: StorySpecInput): boolean {
+  if (spec.state && Object.keys(spec.state).length > 0) return true;
+  if (isDynamicNode(spec.markup)) return true;
+  return spec.variants.some((variant) => isDynamicNode(variant.markup));
+}
+
+function renderDynamicStoryTsx(spec: StorySpecInput): string {
+  const state = spec.state ?? {};
+  const components = spec.variants.map((variant, i) => {
+    const markup = variant.markup ?? spec.markup ?? spec.variants[0]?.markup;
+    if (!markup) throw new Error(`variant ${variant.id} の markup がありません`);
+    return [
+      `const Markup${i} = () => (`,
+      `  <StoryRuntimeView markup={${JSON.stringify(markup)}} state={${JSON.stringify(state)}} />`,
+      `);`,
+    ].join('\n');
+  });
+  const variants = spec.variants.map((variant, i) => variantLine(variant, i, false));
+  const fields: string[] = [
+    `  id: ${JSON.stringify(spec.id)}`,
+    `  title: ${JSON.stringify(spec.title)}`,
+    '  component: Markup0',
+    `  tags: ${JSON.stringify(['generated', ...(spec.tags ?? [])])}`,
+    `  height: ${spec.height ?? 180}`,
+  ];
+  if (spec.widths) fields.push(`  widths: ${JSON.stringify(spec.widths)}`);
+  if (spec.themes) fields.push(`  themes: ${JSON.stringify(spec.themes)}`);
+  if (spec.locales) fields.push(`  locales: ${JSON.stringify(spec.locales)}`);
+  if (spec.backdrop) fields.push(`  backdrop: ${JSON.stringify(spec.backdrop)}`);
+  if (spec.description) fields.push(`  description: ${JSON.stringify(spec.description)}`);
+  return [
+    GENERATED_HEADER,
+    "import { defineStory } from '../defineStory';",
+    "import { StoryRuntimeView } from '../specRuntime';",
+    '',
+    ...components.flatMap((c) => [c, '']),
+    'export const meta = defineStory({',
+    `${fields.join(',\n')},`,
+    '  variants: [',
+    `    ${VARIANT_BEGIN}`,
+    ...variants,
+    `    ${VARIANT_END}`,
+    '  ],',
+    '});',
+    '',
+  ].join('\n');
 }
 
 function componentProps(spec: ComponentSpecInput): { signature: string; fields: string } {

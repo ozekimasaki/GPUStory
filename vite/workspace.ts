@@ -10,7 +10,9 @@ import { CAPABILITY_LABELS, AGENT_PROTOCOL } from '../src/core/protocol';
 import type { CapabilityName, CapabilitiesPayload, PageCapabilities } from '../src/core/protocol';
 import { validateComponentSpec, validateStorySpec, ScaffoldError } from '../src/scaffold/spec';
 import type { StorySpecInput, StoryVariantInput } from '../src/scaffold/spec';
-import { insertVariantTsx, renderComponentTsx, renderJsonStory, renderStoryTsx } from '../src/scaffold/render';
+import { insertVariantTsx, hasDynamicNodes, renderComponentTsx, renderJsonStory, renderStoryTsx } from '../src/scaffold/render';
+import { generateExport, listExportFormats } from '../src/export/index.ts';
+import { buildStaticExportModel, staticInputFromSpec } from '../src/export/static.ts';
 import { ERROR_CODES } from '../src/core/errors.ts';
 import { readWorkspaceFlags } from './flags';
 import type { WorkspaceState } from './flags';
@@ -86,15 +88,77 @@ function audit(state: WorkspaceState, entry: Record<string, unknown>): void {
 
 const WORKER_SOURCE = `
 const { parentPort, workerData } = require('node:worker_threads');
+const vm = require('node:vm');
 const util = require('node:util');
-const logs = [];
-for (const level of ['log', 'info', 'warn', 'error']) {
-  console[level] = (...args) => {
-    if (logs.length < 200) {
-      try { logs.push({ level, text: args.map((a) => typeof a === 'string' ? a : util.inspect(a, { depth: 2 })).join(' ') }); } catch {}
-    }
+const { code, cwd, allow } = workerData;
+
+// vm はセキュリティ境界ではない。ここでは require / process / fetch を既定で渡さず、
+// 明示的に許可された機能だけを注入することで事故を防ぐ（README に残存リスクを記載）。
+const SANDBOX_BUILTINS = new Set([
+  'assert', 'buffer', 'crypto', 'events', 'path', 'querystring', 'stream',
+  'string_decoder', 'url', 'util', 'zlib',
+]);
+const ALLOW_MODULES = {
+  fs: ['fs', 'fs/promises'],
+  net: ['net', 'http', 'https', 'tls', 'dgram', 'dns'],
+  child: ['child_process'],
+  os: ['os'],
+};
+const allowedModules = new Set();
+for (const [cap, names] of Object.entries(ALLOW_MODULES)) {
+  if (allow.includes(cap)) for (const n of names) allowedModules.add(n);
+}
+const canRequire = allow.length > 0;
+
+const sandbox = { __logs: [] };
+if (canRequire) {
+  sandbox.__host = {
+    require: (name) => {
+      const key = String(name).replace(/^node:/, '');
+      if (!SANDBOX_BUILTINS.has(key) && !allowedModules.has(key)) {
+        throw new Error('require("' + name + '") は許可されていません（allow で fs/net/child/os/process を指定）');
+      }
+      return require('node:' + key);
+    },
   };
 }
+if (allow.includes('process')) {
+  sandbox.__proc = Object.freeze({
+    cwd: () => cwd,
+    argv: ['node', 'eval_node'],
+    env: {},
+    platform: process.platform,
+    version: process.version,
+    arch: process.arch,
+  });
+}
+vm.createContext(sandbox, {
+  name: 'storycanvas-eval',
+  codeGeneration: { strings: false, wasm: false },
+});
+const bootstrap = [\`
+globalThis.console = Object.freeze({
+  log: (...a) => __logs.push(['log', a]),
+  info: (...a) => __logs.push(['info', a]),
+  warn: (...a) => __logs.push(['warn', a]),
+  error: (...a) => __logs.push(['error', a]),
+});
+\`];
+if (canRequire) {
+  bootstrap.push('globalThis.require = (name) => __host.require(name);');
+}
+if (allow.includes('process')) {
+  bootstrap.push('globalThis.process = __proc;');
+}
+vm.runInContext(bootstrap.join('\\n'), sandbox, { filename: 'eval_node-bootstrap.js' });
+
+const formatLogs = () => sandbox.__logs.slice(0, 200).map(([level, args]) => ({
+  level,
+  text: args.map((a) => {
+    try { return typeof a === 'string' ? a : util.inspect(a, { depth: 2 }); } catch { return String(a); }
+  }).join(' '),
+}));
+
 const safe = (value) => {
   const seen = new WeakSet();
   const text = JSON.stringify(value, (key, x) => {
@@ -111,13 +175,18 @@ const safe = (value) => {
 };
 (async () => {
   try {
-    // ワーカーは親の cwd を継承する。process.chdir は worker では使えない。
-    const AsyncFunction = (async function () {}).constructor;
-    const fn = new AsyncFunction(workerData.code);
-    const value = await fn();
-    parentPort.postMessage({ ok: true, value: safe(value), logs });
+    const wrapped = '(async () => {\\n' + code + '\\n})()';
+    const out = vm.runInContext(wrapped, sandbox, { filename: 'eval_node.js', timeout: workerData.timeoutMs });
+    const value = await out;
+    parentPort.postMessage({ ok: true, value: safe(value), logs: formatLogs() });
   } catch (e) {
-    parentPort.postMessage({ ok: false, error: String((e && e.stack) || e), logs });
+    const timedOut = e && (e.code === 'ERR_SCRIPT_EXECUTION_TIMEOUT' || /Script execution timed out/.test(String(e && e.message)));
+    parentPort.postMessage({
+      ok: false,
+      error: String((e && e.stack) || e),
+      logs: formatLogs(),
+      code: timedOut ? 'E_TIMEOUT' : 'E_EXECUTION_FAILED',
+    });
   }
 })();
 `;
@@ -130,9 +199,16 @@ interface NodeEvalResult {
   code?: string;
 }
 
-function runNodeEval(code: string, cwd: string, timeoutMs: number): Promise<NodeEvalResult> {
+const ALLOW_CAPS = new Set(['fs', 'net', 'child', 'os', 'process']);
+
+function runNodeEval(code: string, cwd: string, timeoutMs: number, allow: string[] = []): Promise<NodeEvalResult> {
+  const caps = [...new Set(allow.filter((a): a is string => typeof a === 'string' && ALLOW_CAPS.has(a)))];
   return new Promise((resolve) => {
-    const worker = new Worker(WORKER_SOURCE, { eval: true, workerData: { code, cwd } });
+    const worker = new Worker(WORKER_SOURCE, {
+      eval: true,
+      workerData: { code, cwd, allow: caps, timeoutMs },
+      resourceLimits: { maxOldGenerationSizeMb: 128, maxYoungGenerationSizeMb: 32 },
+    });
     let settled = false;
     const finish = (value: NodeEvalResult) => {
       if (settled) return;
@@ -146,7 +222,16 @@ function runNodeEval(code: string, cwd: string, timeoutMs: number): Promise<Node
       timeoutMs,
     );
     worker.once('message', (message) => finish(message as NodeEvalResult));
-    worker.once('error', (e) => finish({ ok: false, error: String((e as Error)?.stack ?? e), logs: [], code: ERROR_CODES.EXECUTION_FAILED }));
+    worker.once('error', (e) => {
+      const message = String((e as Error)?.stack ?? e);
+      const oom = /out of memory|memory limit/i.test(message);
+      finish({
+        ok: false,
+        error: oom ? `メモリ上限を超えました（128MB）: ${message}` : message,
+        logs: [],
+        code: ERROR_CODES.EXECUTION_FAILED,
+      });
+    });
     worker.once('exit', (code) => {
       if (!settled) finish({ ok: false, error: `worker exited (${code})`, logs: [], code: ERROR_CODES.EXECUTION_FAILED });
     });
@@ -160,6 +245,23 @@ export function workspacePlugin(state: WorkspaceState): Plugin {
       state.root = config.root;
       state.mode = config.mode;
       state.flags = readWorkspaceFlags(config.root, config.mode);
+    },
+    transformIndexHtml: {
+      order: 'pre',
+      handler(html) {
+        // 書き込み時（Node）とページ読み込み時（ブラウザ）で同じ allowlist を使う。
+        const origins = JSON.stringify(state.flags.fetchOrigins);
+        return {
+          html,
+          tags: [
+            {
+              tag: 'script',
+              injectTo: 'head-prepend',
+              children: `window.__STORYCANVAS_FETCH_ORIGINS__=${origins};`,
+            },
+          ],
+        };
+      },
     },
     configureServer(server) {
       const roots = () => state.flags.roots;
@@ -181,7 +283,7 @@ export function workspacePlugin(state: WorkspaceState): Plugin {
           const url = new URL(req.url ?? '/', 'http://localhost');
           const parts = url.pathname.split('/').filter(Boolean);
           const head = parts[0] ?? '';
-          if (!['capabilities', 'page-capabilities', 'scaffold', 'files', 'eval'].includes(head)) return next();
+          if (!['capabilities', 'page-capabilities', 'scaffold', 'files', 'eval', 'export'].includes(head)) return next();
 
           const send = (code: number, body?: unknown) => {
             res.statusCode = code;
@@ -265,12 +367,13 @@ export function workspacePlugin(state: WorkspaceState): Plugin {
               if (!isRecord(body)) return send(400, { error: 'invalid body', code: ERROR_CODES.INVALID_BODY });
               const mode = body.mode === 'tsx' ? 'tsx' : 'json';
               requireFlags(mode === 'tsx' ? ['write', 'scaffold', 'codeGen'] : ['write', 'scaffold']);
-              const spec = validateStorySpec(body.spec);
+              const spec = validateStorySpec(body.spec, { fetchOrigins: state.flags.fetchOrigins });
               const content = mode === 'tsx' ? renderStoryTsx(spec) : renderJsonStory(spec);
               if (mode === 'tsx') await assertTsx(content);
               const rel = `${GENERATED_STORY_DIR}/${spec.id}.story.${mode}`;
               const { abs } = resolveWritePath(state, rel, { ext: [`.${mode}`] });
-              for (const other of mode === 'tsx' ? ['json'] : ['tsx']) {
+              const conflicts = body.dryRun === true ? [] : mode === 'tsx' ? ['json'] : ['tsx'];
+              for (const other of conflicts) {
                 if (fs.existsSync(path.join(state.root, GENERATED_STORY_DIR, `${spec.id}.story.${other}`))) {
                   throw new HttpError(409, `${spec.id} は ${other} 形式で既に存在します`, ERROR_CODES.ALREADY_EXISTS);
                 }
@@ -308,7 +411,7 @@ export function workspacePlugin(state: WorkspaceState): Plugin {
                 const { abs } = resolveWritePath(state, jsonRel, { ext: ['.json'] });
                 const raw = JSON.parse(await fsp.readFile(abs, 'utf8')) as StorySpecInput;
                 const next = { ...raw, variants: [...raw.variants, variant] };
-                const spec = validateStorySpec(next);
+                const spec = validateStorySpec(next, { fetchOrigins: state.flags.fetchOrigins });
                 const content = renderJsonStory(spec);
                 if (body.dryRun === true) return send(200, { ok: true, path: jsonRel, mode: 'json', content });
                 await atomicWrite(abs, Buffer.from(content), true);
@@ -326,7 +429,14 @@ export function workspacePlugin(state: WorkspaceState): Plugin {
               if (!variant.markup) {
                 throw new HttpError(422, 'TSX への variant 追加には variant.markup が必要です', ERROR_CODES.INVALID_SPEC);
               }
-              const checked = validateStorySpec({ id: storyId, title: storyId, variants: [variant] });
+              if (hasDynamicNodes(variant.markup)) {
+                throw new HttpError(
+                  422,
+                  'TSX の variant 追記では when / on を使えません（JSON story に追加してください）',
+                  ERROR_CODES.INVALID_SPEC,
+                );
+              }
+              const checked = validateStorySpec({ id: storyId, title: storyId, variants: [variant] }, { fetchOrigins: state.flags.fetchOrigins });
               const next = insertVariantTsx(source, checked.variants[0], 0);
               await assertTsx(next);
               if (body.dryRun === true) return send(200, { ok: true, path: tsxRel, mode: 'tsx', content: next });
@@ -353,6 +463,96 @@ export function workspacePlugin(state: WorkspaceState): Plugin {
               invalidateGlobHosts(abs);
               audit(state, { tool: 'create_component', path: rel, bytes: Buffer.byteLength(content), sha256: sha256(content) });
               return send(200, { ok: true, path: rel, name: spec.name, bytes: Buffer.byteLength(content), hash: sha256(content) });
+            }
+
+            if (head === 'scaffold' && parts[1] === 'delete') {
+              if (req.method !== 'POST') return send(405, { error: 'POST only', code: ERROR_CODES.METHOD_NOT_ALLOWED });
+              requireFlags(['write']);
+              const body = await readJson(req);
+              if (!isRecord(body) || typeof body.storyId !== 'string') {
+                return send(400, { error: 'storyId が必要です', code: ERROR_CODES.INVALID_ARGUMENT });
+              }
+              const storyId = body.storyId;
+              // 手書き story は .tsx でも生成ディレクトリ外。gen- 以外は削除対象にしない。
+              if (!/^gen-[a-z0-9][a-z0-9-]{1,62}$/.test(storyId)) {
+                throw new HttpError(
+                  403,
+                  `手書きの story は削除できません（gen- で始まる生成 story のみ）: ${storyId}`,
+                  ERROR_CODES.FORBIDDEN_PATH,
+                );
+              }
+              const present: { rel: string; abs: string }[] = [];
+              for (const ext of ['json', 'tsx']) {
+                const rel = `${GENERATED_STORY_DIR}/${storyId}.story.${ext}`;
+                if (!fs.existsSync(path.join(state.root, rel))) continue;
+                present.push(resolveWritePath(state, rel, { ext: [`.${ext}`] }));
+              }
+              if (present.length === 0) {
+                throw new HttpError(404, `生成 story ${storyId} が見つかりません`, ERROR_CODES.NOT_FOUND);
+              }
+              const files = present.map((p) => p.rel);
+              if (body.dryRun === true) {
+                return send(200, { ok: true, storyId, dryRun: true, files });
+              }
+              for (const p of present) await fsp.rm(p.abs, { force: true });
+              invalidateGlobHosts();
+              const reload = body.reload !== false;
+              if (reload) server.hot.send({ type: 'full-reload' });
+              audit(state, { tool: 'delete_story', storyId, files });
+              return send(200, { ok: true, storyId, deleted: files, reload: reload ? 'full' : 'none' });
+            }
+
+            if (head === 'export' && parts[1] === 'static') {
+              if (req.method !== 'POST') return send(405, { error: 'POST only', code: ERROR_CODES.METHOD_NOT_ALLOWED });
+              const body = await readJson(req);
+              if (!isRecord(body) || typeof body.storyId !== 'string') {
+                return send(400, { error: 'storyId が必要です', code: ERROR_CODES.INVALID_ARGUMENT });
+              }
+              const storyId = body.storyId;
+              if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(storyId)) {
+                throw new HttpError(400, `storyId をパスに使えません: ${storyId}`, ERROR_CODES.INVALID_ARGUMENT);
+              }
+              const dir = path.join(state.root, GENERATED_STORY_DIR);
+              const abs = path.resolve(dir, `${storyId}.story.json`);
+              if (!abs.startsWith(dir + path.sep) || !fs.existsSync(abs)) {
+                throw new HttpError(404, `生成 story ${storyId} が見つかりません`, ERROR_CODES.NOT_FOUND);
+              }
+              const raw = JSON.parse(await fsp.readFile(abs, 'utf8')) as StorySpecInput;
+              const spec = validateStorySpec(raw, { fetchOrigins: state.flags.fetchOrigins });
+              const model = buildStaticExportModel(staticInputFromSpec(spec, `${GENERATED_STORY_DIR}/${storyId}.story.json`));
+              const available = listExportFormats();
+              const known = new Set(available.map((f) => f.id));
+              const requested = body.all === true
+                ? available.map((f) => f.id)
+                : Array.isArray(body.formats)
+                  ? body.formats.filter((v): v is string => typeof v === 'string')
+                  : [typeof body.formatId === 'string' && body.formatId ? body.formatId : 'react'];
+              const unknown = requested.filter((id) => !known.has(id));
+              if (unknown.length > 0) {
+                throw new HttpError(
+                  400,
+                  `未登録の形式: ${unknown.join(', ')}（利用可能: ${available.map((f) => f.id).join(', ')}）`,
+                  ERROR_CODES.UNKNOWN_FORMAT,
+                );
+              }
+              const output: { formatId: string; files: ReturnType<typeof generateExport> }[] = [];
+              let bytes = 0;
+              for (const id of requested) {
+                const files = generateExport(model, id);
+                bytes += files.reduce((a, f) => a + f.content.length, 0);
+                output.push({ formatId: id, files });
+              }
+              if (bytes > 4 * 1024 * 1024) {
+                throw new HttpError(413, `出力が大きすぎます（${bytes} 文字）。形式を絞ってください`, ERROR_CODES.TOO_LARGE);
+              }
+              return send(200, {
+                storyId: model.storyId,
+                componentName: model.componentName,
+                mode: 'static',
+                formats: available,
+                notes: model.notes,
+                output,
+              });
             }
 
             if (head === 'files' && parts[1] === 'write') {
@@ -384,7 +584,7 @@ export function workspacePlugin(state: WorkspaceState): Plugin {
                   assertGeneratedTsx(rel, existing);
                   await assertTsx(data.toString('utf8'));
                 } else if (rel.endsWith('.json')) {
-                  validateStorySpec(JSON.parse(data.toString('utf8')));
+                  validateStorySpec(JSON.parse(data.toString('utf8')), { fetchOrigins: state.flags.fetchOrigins });
                 } else {
                   throw new HttpError(400, '生成ファイルの編集は .tsx / .json のみです', ERROR_CODES.NOT_GENERATED_FILE);
                 }
@@ -410,10 +610,13 @@ export function workspacePlugin(state: WorkspaceState): Plugin {
                 return send(413, { error: `code が大きすぎます（上限 ${MAX_CODE} 文字）`, code: ERROR_CODES.TOO_LARGE });
               }
               const timeoutMs = Math.min(30000, Math.max(1000, typeof body.timeoutMs === 'number' ? body.timeoutMs : 10000));
+              const allow = Array.isArray(body.allow)
+                ? body.allow.filter((a): a is string => typeof a === 'string' && ALLOW_CAPS.has(a))
+                : [];
               const started = Date.now();
-              const result = await runNodeEval(body.code, state.root, timeoutMs);
-              audit(state, { tool: 'eval_node', bytes: body.code.length, ok: result.ok });
-              return send(200, { ...result, ms: Date.now() - started });
+              const result = await runNodeEval(body.code, state.root, timeoutMs, allow);
+              audit(state, { tool: 'eval_node', bytes: body.code.length, ok: result.ok, allow });
+              return send(200, { ...result, allow, ms: Date.now() - started });
             }
 
             return send(404, { error: 'not found', code: ERROR_CODES.NOT_FOUND });

@@ -15,6 +15,8 @@ export type { JsonValue, ExportAdapter, ExportDependency, ExportFile, ExportMode
 export { getExportAdapter, listExportAdapters, registerExportAdapter, unregisterExportAdapter } from './registry';
 export { buildExportModel, collectDomInstances, CAPTURE_PROPS } from './capture';
 export type { BuildOptions, ExportInstanceLike } from './capture';
+export { buildStaticExportModel } from './static';
+export type { ExportMode, StaticBuildOptions, StaticStoryInput } from './static';
 
 /** 登録順 = UI の並び順。先頭が既定。 */
 const BUILTIN_ADAPTERS: ExportAdapter[] = [
@@ -63,11 +65,13 @@ export function listExportFormats(): ExportFormatInfo[] {
 import type { StoryMeta } from '../stories/types';
 import { buildExportModel } from './capture';
 import type { BuildOptions, ExportInstanceLike } from './capture';
+import { buildStaticExportModel } from './static';
+import type { ExportMode } from './static';
 
 export interface StoryCanvasExportHook {
   formats(): ExportFormatInfo[];
   generate(model: ExportModel, formatId: string): ExportFile[];
-  build(storyId: string): ExportModel;
+  build(storyId: string, mode?: ExportMode): ExportModel;
   registerProvider(provider: ExportProvider): void;
 }
 
@@ -84,11 +88,14 @@ export function registerExportProvider(next: ExportProvider | null): void {
   provider = next;
 }
 
-export function buildModelFor(storyId: string): ExportModel {
+export function buildModelFor(storyId: string, mode: ExportMode = 'auto'): ExportModel {
   if (!provider) throw new Error('export provider が未登録です（アプリの起動を待ってください）');
   const meta = provider.stories().find((s) => s.id === storyId);
   if (!meta) throw new Error(`story ${storyId} が見つかりません`);
-  return buildExportModel(meta, provider.instances(), provider.buildOptions?.());
+  const rendered = provider.instances().some((i) => i.storyId === storyId);
+  const resolved = mode === 'auto' ? (rendered ? 'live' : 'static') : mode;
+  if (resolved === 'live') return buildExportModel(meta, provider.instances(), provider.buildOptions?.());
+  return buildStaticExportModel(meta, { now: provider.buildOptions?.()?.now });
 }
 
 declare global {

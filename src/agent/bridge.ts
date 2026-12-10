@@ -1,7 +1,7 @@
 import { createAgentView, createMarks, toBlob } from '../canvas/adapter';
 import type { AgentElement, GpuCanvas, Marks, Point, Rect } from '../canvas/adapter';
 import { dispatch, ERROR_CODES } from '../core/index.ts';
-import type { AgentCaps, EvalCaps, ExportHook } from '../core/index.ts';
+import type { AgentCaps, EvalCaps, EvalOutcome, ExportHook } from '../core/index.ts';
 import { AGENT_PROTOCOL } from '../core/protocol.ts';
 import type { PluginContext } from '../plugins/types';
 import type { AgentRequest, AgentResult, AgentViewPayload, MarkRecord } from '../../vite/agent';
@@ -29,6 +29,58 @@ export interface AgentBridge {
 }
 
 const BASE = '/__storycanvas/agent';
+
+/**
+ * eval_page の実行環境。sandbox="allow-scripts" のみの iframe（opaque origin）に置き、
+ * CSP で外部通信も塞ぐ。親ウィンドウとは postMessage だけでやりとりする。
+ */
+const EVAL_SANDBOX_HTML = (nonce: string) => `<!doctype html>
+<html><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; connect-src 'none'">
+</head><body><script>
+(function () {
+  var NONCE = ${JSON.stringify(nonce)};
+  var MAX = 262144;
+  function stringify(value) {
+    var seen = typeof WeakSet === 'function' ? new WeakSet() : null;
+    var text;
+    try {
+      text = JSON.stringify(value, function (key, x) {
+        if (typeof x === 'function') return '[function ' + (x.name || 'anonymous') + ']';
+        if (typeof x === 'bigint') return String(x) + 'n';
+        if (x instanceof Error) return { name: x.name, message: x.message, stack: x.stack };
+        if (x && typeof x === 'object' && seen) {
+          if (seen.has(x)) return '[circular]';
+          seen.add(x);
+        }
+        return x;
+      });
+    } catch (e) {
+      text = JSON.stringify('serialize error: ' + String(e));
+    }
+    if (text === undefined) text = 'null';
+    return text.length > MAX ? text.slice(0, MAX) + '...[truncated]' : text;
+  }
+  addEventListener('message', function (event) {
+    var d = event.data;
+    if (!d || d.nonce !== NONCE || d.type !== 'sc-eval') return;
+    var started = performance.now();
+    Promise.resolve()
+      .then(function () {
+        var AsyncFunction = (async function () {}).constructor;
+        return new AsyncFunction(d.code)();
+      })
+      .then(
+        function (value) {
+          parent.postMessage({ type: 'sc-eval-result', nonce: NONCE, id: d.id, ok: true, value: stringify(value), durationMs: Math.round(performance.now() - started) }, '*');
+        },
+        function (err) {
+          parent.postMessage({ type: 'sc-eval-result', nonce: NONCE, id: d.id, ok: false, error: String((err && err.stack) || err), durationMs: Math.round(performance.now() - started) }, '*');
+        },
+      );
+  });
+})();
+<\/script></body></html>`;
 
 const json = (body: unknown, method = 'POST') => ({
   method,
@@ -225,7 +277,7 @@ export function startAgentBridge(opts: AgentBridgeOptions): AgentBridge {
   const exportCaps = (): ExportHook | undefined => {
     const hook = (window as unknown as {
       __scExport?: {
-        build?: (storyId: string) => ReturnType<ExportHook['build']>;
+        build?: (storyId: string, mode?: string) => ReturnType<ExportHook['build']>;
         formats?: () => ReturnType<ExportHook['formats']>;
         generate?: (model: Parameters<ExportHook['generate']>[0], formatId: string) => ReturnType<ExportHook['generate']>;
       };
@@ -234,51 +286,64 @@ export function startAgentBridge(opts: AgentBridgeOptions): AgentBridge {
     return { build: hook.build, formats: hook.formats, generate: hook.generate };
   };
 
-  const serialize = (value: unknown): string | undefined => {
-    const seen = new WeakSet<object>();
-    try {
-      const text = JSON.stringify(value, (_key, x: unknown) => {
-        if (typeof x === 'function') return `[function ${x.name || 'anonymous'}]`;
-        if (typeof x === 'bigint') return `${String(x)}n`;
-        if (x instanceof Element) return `<${x.tagName.toLowerCase()}>`;
-        if (x instanceof Error) return { name: x.name, message: x.message, stack: x.stack };
-        if (typeof x === 'object' && x !== null) {
-          if (seen.has(x)) return '[circular]';
-          seen.add(x);
-        }
-        return x;
-      });
-      if (text === undefined) return undefined;
-      return text.length > 64 * 1024 ? `${text.slice(0, 64 * 1024)}…[truncated]` : text;
-    } catch (e) {
-      return JSON.stringify(`serialize error: ${String(e)}`);
-    }
-  };
-
   const evalCaps = (): EvalCaps => ({
     async run(code, timeoutMs) {
       const started = performance.now();
-      let timer: number | null = null;
-      try {
-        const AsyncFunction = (async function () {}).constructor as new (body: string) => () => Promise<unknown>;
-        const fn = new AsyncFunction(code);
-        const timeout = new Promise<never>((_resolve, reject) => {
-          timer = window.setTimeout(() => {
-            const error = new Error(`timeout ${timeoutMs}ms（タブは停止しない可能性があります）`) as Error & { code?: string };
-            error.code = ERROR_CODES.TIMEOUT;
-            reject(error);
-          }, timeoutMs);
-        });
-        const value = await Promise.race([fn(), timeout]);
-        return { ok: true, value: serialize(value), durationMs: Math.round(performance.now() - started) };
-      } catch (e) {
-        const message = String(e instanceof Error ? (e.stack ?? e.message) : e);
-        const timeoutError = (e as { code?: string } | null)?.code === ERROR_CODES.TIMEOUT;
-        const code = timeoutError ? ERROR_CODES.TIMEOUT : ERROR_CODES.EXECUTION_FAILED;
-        return { ok: false, error: message, code, durationMs: Math.round(performance.now() - started) };
-      } finally {
-        if (timer !== null) window.clearTimeout(timer);
-      }
+      // sandbox iframe（allow-scripts のみ）で実行する。opaque origin なので親の DOM /
+      // localStorage には触れず、CSP で network も塞ぐ。タイムアウト時は iframe を破棄する。
+      const nonce =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+      const id = nonce;
+      const iframe = document.createElement('iframe');
+      iframe.setAttribute('sandbox', 'allow-scripts');
+      iframe.setAttribute('title', 'storycanvas eval sandbox');
+      iframe.setAttribute('aria-hidden', 'true');
+      iframe.style.cssText = 'position:fixed;left:-10000px;top:-10000px;width:1px;height:1px;border:0';
+      iframe.srcdoc = EVAL_SANDBOX_HTML(nonce);
+      return new Promise<EvalOutcome>((resolve) => {
+        let done = false;
+        const finish = (outcome: EvalOutcome) => {
+          if (done) return;
+          done = true;
+          window.clearTimeout(timer);
+          window.removeEventListener('message', onMessage);
+          iframe.remove();
+          resolve(outcome);
+        };
+        const onMessage = (event: MessageEvent) => {
+          const data = event.data as
+            | { type?: string; nonce?: string; id?: string; ok?: boolean; value?: string; error?: string; durationMs?: number }
+            | null;
+          if (!data || data.nonce !== nonce || event.source !== iframe.contentWindow) return;
+          if (data.type !== 'sc-eval-result' || data.id !== id) return;
+          if (data.ok) {
+            finish({ ok: true, value: data.value, durationMs: data.durationMs ?? Math.round(performance.now() - started) });
+          } else {
+            finish({
+              ok: false,
+              error: data.error ?? 'unknown error',
+              code: ERROR_CODES.EXECUTION_FAILED,
+              durationMs: data.durationMs ?? Math.round(performance.now() - started),
+            });
+          }
+        };
+        const onLoad = () => {
+          iframe.contentWindow?.postMessage({ type: 'sc-eval', nonce, id, code }, '*');
+        };
+        const timer = window.setTimeout(() => {
+          finish({
+            ok: false,
+            error: `timeout ${timeoutMs}ms（sandbox iframe を破棄しました）`,
+            code: ERROR_CODES.TIMEOUT,
+            durationMs: Math.round(performance.now() - started),
+          });
+        }, timeoutMs);
+        window.addEventListener('message', onMessage);
+        iframe.addEventListener('load', onLoad, { once: true });
+        document.body.appendChild(iframe);
+      });
     },
   });
 

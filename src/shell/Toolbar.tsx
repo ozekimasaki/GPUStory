@@ -59,6 +59,7 @@ export function Toolbar({
     <button
       type="button"
       aria-pressed={modeSetting === value}
+      data-testid={`toolbar-mode-${value}`}
       onClick={() => onMode(value)}
       className={`h-7 rounded-md px-2.5 text-xs font-medium transition-colors ${
         modeSetting === value
@@ -70,12 +71,20 @@ export function Toolbar({
     </button>
   );
 
-  const actionButton = (label: string, icon: ReactNode, onClick: () => void, disabled = false, pressed?: boolean) => (
+  const actionButton = (
+    label: string,
+    icon: ReactNode,
+    onClick: () => void,
+    disabled = false,
+    pressed?: boolean,
+    testId?: string,
+  ) => (
     <button
       type="button"
       onClick={onClick}
       disabled={disabled}
       aria-pressed={pressed}
+      data-testid={testId ? `toolbar-${testId}` : undefined}
       className={`flex h-7 shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium hover:bg-[light-dark(#f4f4f5,#27272a)] disabled:opacity-40 ${
         pressed ? 'bg-[light-dark(#18181b,#fafafa)] text-[light-dark(#fafafa,#18181b)]' : ''
       }`}
@@ -88,6 +97,7 @@ export function Toolbar({
 
   return (
     <header
+      data-testid="toolbar"
       className="fixed inset-x-0 top-0 z-10 flex h-12 items-center gap-2 overflow-x-auto border-b px-3"
       style={{ background: 'light-dark(#ffffff, #111113)', borderColor: 'light-dark(#e4e4e7, #27272a)' }}
     >
@@ -101,6 +111,7 @@ export function Toolbar({
           onChange={(e) => onQuery(e.target.value)}
           placeholder="検索 ( / )"
           aria-label="ストーリー検索"
+          data-testid="toolbar-search"
           className="h-7 w-44 rounded-md border bg-transparent pl-7 pr-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-[light-dark(#a1a1aa,#52525b)]"
           style={border}
         />
@@ -111,6 +122,7 @@ export function Toolbar({
             key={t}
             type="button"
             aria-pressed={activeTags.includes(t)}
+            data-testid={`toolbar-tag-${t}`}
             onClick={() => onToggleTag(t)}
             className={`h-6 shrink-0 rounded-full border px-2 text-[11px] font-medium transition-colors ${
               activeTags.includes(t)
@@ -128,11 +140,11 @@ export function Toolbar({
         {modeButton('dom', 'DOM')}
         {modeButton('auto', 'Auto')}
       </div>
-      {actionButton('Fit', <Maximize size={13} aria-hidden />, onFit)}
-      {actionButton('Edit', <Pencil size={13} aria-hidden />, onToggleEdit, false, editOn)}
-      {editOn && actionButton(snapOn ? 'Snap' : 'Snap off', <Magnet size={13} aria-hidden />, onToggleSnap, false, snapOn)}
-      {editOn && actionButton(resetArmed ? 'Reset?' : 'Reset', <RotateCcw size={13} aria-hidden />, onReset, !canReset && !resetArmed)}
-      {actionButton('LOD', <Layers size={13} aria-hidden />, onToggleLod, false, lodOn)}
+      {actionButton('Fit', <Maximize size={13} aria-hidden />, onFit, false, undefined, 'fit')}
+      {actionButton('Edit', <Pencil size={13} aria-hidden />, onToggleEdit, false, editOn, 'edit')}
+      {editOn && actionButton(snapOn ? 'Snap' : 'Snap off', <Magnet size={13} aria-hidden />, onToggleSnap, false, snapOn, 'snap')}
+      {editOn && actionButton(resetArmed ? 'Reset?' : 'Reset', <RotateCcw size={13} aria-hidden />, onReset, !canReset && !resetArmed, undefined, 'reset')}
+      {actionButton('LOD', <Layers size={13} aria-hidden />, onToggleLod, false, lodOn, 'lod')}
       {plugins.map((plugin) => {
         const Icon = plugin.icon;
         return (
@@ -143,6 +155,7 @@ export function Toolbar({
               () => onPlugin(plugin.id),
               busy && !!plugin.onActivate,
               openIds.has(plugin.id),
+              `plugin-${plugin.id}`,
             )}
           </Fragment>
         );
