@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Plugin } from 'vite';
 import type { IncomingMessage } from 'node:http';
+import { ERROR_CODES, isErrorCode } from '../src/core/errors.ts';
 
 export interface MarkRecord {
   id: string;
@@ -23,6 +24,8 @@ export type AgentRequest =
 export interface AgentResult {
   id: string;
   ok: boolean;
+  /** 失敗理由の安定コード（ToolResult / eval の code を転送する）。 */
+  code?: string;
   /** `kind: 'tool'` の実行結果（ToolResult の JSON）。 */
   result?: unknown;
   pngBase64?: string;
@@ -72,7 +75,11 @@ function readJson(req: IncomingMessage): Promise<unknown> {
   });
 }
 
-export function agentPlugin(opts: { dir?: string; marksDir?: string; acceptKind?: (kind: string) => string | null } = {}): Plugin {
+export type KindRefusal = string | { message: string; code?: string };
+
+export function agentPlugin(
+  opts: { dir?: string; marksDir?: string; acceptKind?: (kind: string) => KindRefusal | null } = {},
+): Plugin {
   const dirName = opts.dir ?? '.agent';
   const marksName = opts.marksDir ?? '.marks';
   let dir = path.resolve(process.cwd(), dirName);
@@ -137,7 +144,7 @@ export function agentPlugin(opts: { dir?: string; marksDir?: string; acceptKind?
               if (req.method === 'POST') {
                 const body = (await readJson(req)) as Partial<AgentViewPayload> | null;
                 if (!body || !Array.isArray(body.view) || typeof body.updatedAt !== 'number' || !body.canvas) {
-                  return send(400, { error: 'invalid view' });
+                  return send(400, { error: 'invalid view', code: ERROR_CODES.INVALID_BODY });
                 }
                 view = body as AgentViewPayload;
                 fs.writeFileSync(viewFile(), JSON.stringify(view));
@@ -152,7 +159,7 @@ export function agentPlugin(opts: { dir?: string; marksDir?: string; acceptKind?
                 const body = (await readJson(req)) as { mark?: MarkRecord; id?: string } | MarkRecord | null;
                 const mark = body && 'mark' in body && body.mark ? body.mark : (body as MarkRecord | null);
                 if (!mark || !sane(mark.id) || !['pin', 'note', 'connect'].includes(mark.kind) || typeof mark.targetId !== 'string') {
-                  return send(400, { error: 'invalid mark' });
+                  return send(400, { error: 'invalid mark', code: ERROR_CODES.INVALID_BODY });
                 }
                 marks = marks.filter((m) => m.id !== mark.id);
                 marks.push(mark);
@@ -160,11 +167,11 @@ export function agentPlugin(opts: { dir?: string; marksDir?: string; acceptKind?
                 return send(200, { ok: true, count: marks.length });
               }
               if (req.method === 'PATCH') {
-                if (!sane(key)) return send(400, { error: 'invalid id' });
+                if (!sane(key)) return send(400, { error: 'invalid id', code: ERROR_CODES.INVALID_ARGUMENT });
                 const at = marks.findIndex((m) => m.id === key);
-                if (at < 0) return send(404, { error: 'not found' });
+                if (at < 0) return send(404, { error: 'not found', code: ERROR_CODES.NOT_FOUND });
                 const body = (await readJson(req)) as { resolved?: unknown; text?: unknown } | null;
-                if (!body) return send(400, { error: 'invalid body' });
+                if (!body) return send(400, { error: 'invalid body', code: ERROR_CODES.INVALID_BODY });
                 const next: MarkRecord = { ...marks[at] };
                 if (typeof body.resolved === 'boolean') next.resolved = body.resolved;
                 if (typeof body.text === 'string') next.text = body.text;
@@ -174,7 +181,7 @@ export function agentPlugin(opts: { dir?: string; marksDir?: string; acceptKind?
               }
               if (req.method === 'DELETE') {
                 if (key) {
-                  if (!sane(key)) return send(400, { error: 'invalid id' });
+                  if (!sane(key)) return send(400, { error: 'invalid id', code: ERROR_CODES.INVALID_ARGUMENT });
                   marks = marks.filter((m) => m.id !== key);
                 } else {
                   marks = [];
@@ -189,13 +196,17 @@ export function agentPlugin(opts: { dir?: string; marksDir?: string; acceptKind?
               if (req.method === 'POST') {
                 const body = (await readJson(req)) as AgentRequest | null;
                 if (!body || !sane(body.id) || !['tool', 'mark:add', 'mark:remove', 'eval'].includes(body.kind)) {
-                  return send(400, { error: 'invalid request' });
+                  return send(400, { error: 'invalid request', code: ERROR_CODES.INVALID_BODY });
                 }
                 if (body.kind === 'eval' && (typeof body.code !== 'string' || !body.code.trim() || body.code.length > MAX_EVAL_CODE)) {
-                  return send(400, { error: 'invalid eval code' });
+                  return send(400, { error: 'invalid eval code', code: ERROR_CODES.INVALID_ARGUMENT });
                 }
                 const refused = opts.acceptKind?.(body.kind);
-                if (refused) return send(409, { error: refused });
+                if (refused) {
+                  const message = typeof refused === 'string' ? refused : refused.message;
+                  const code = typeof refused === 'string' ? ERROR_CODES.DISABLED : isErrorCode(refused.code) ? refused.code : ERROR_CODES.DISABLED;
+                  return send(409, { error: message, code });
+                }
                 queue.push({ req: body, at: Date.now() });
                 return send(200, { ok: true, queued: queue.length });
               }
@@ -209,10 +220,10 @@ export function agentPlugin(opts: { dir?: string; marksDir?: string; acceptKind?
             }
 
             if (head === 'results' && key) {
-              if (!sane(key)) return send(400, { error: 'invalid id' });
+              if (!sane(key)) return send(400, { error: 'invalid id', code: ERROR_CODES.INVALID_ARGUMENT });
               if (req.method === 'POST') {
                 const body = (await readJson(req)) as AgentResult | null;
-                if (!body || typeof body.ok !== 'boolean') return send(400, { error: 'invalid result' });
+                if (!body || typeof body.ok !== 'boolean') return send(400, { error: 'invalid result', code: ERROR_CODES.INVALID_BODY });
                 results.set(key, { ...body, id: key });
                 return send(200, { ok: true });
               }
@@ -226,14 +237,14 @@ export function agentPlugin(opts: { dir?: string; marksDir?: string; acceptKind?
                   }
                   await new Promise((r2) => setTimeout(r2, 100));
                 }
-                return send(404, { error: 'timeout' });
+                return send(404, { error: 'timeout', code: ERROR_CODES.TIMEOUT });
               }
               return next();
             }
 
             next();
           } catch (e) {
-            send(400, { error: String(e) });
+            send(400, { error: String(e), code: ERROR_CODES.INVALID_BODY });
           }
         })();
       });

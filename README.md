@@ -884,12 +884,15 @@ MCP の `tools/list` は 16 → 29 specs（28 定義 + `mark` 別名）。CLI �
 
 ```sh
 npm run test:unit            # scaffold / write-guard の単体
+npm run test                 # test:unit + check:contract + lint:test
 npm run verify:capabilities  # 旗 off・プロトコル・ツール一覧
 npm run verify:authoring     # 作成・登録・variant・マウント・選択・書き出し・書き込み
 npm run verify:eval          # page / node eval とタイムアウト
 npm run verify:export        # 10 形式の構文
 npm run verify:export-ui     # UI の書き出しパネル
 npm run verify:mcp           # 既存 MCP 回帰
+npm run check:contract       # contract/tools.json と実装の差分検出
+npm run lint:test            # verify スクリプトの「推測」を検出
 ```
 
 `scripts/lib/verify-server.mjs` が各検証用に独立した Vite dev サーバーを起動し、egolite のページを接続する。実 Node のパスを `opts.node` として渡す（ego の `process.execPath` は Vite を起動できない）。2026-12-10 の結果は下表。
@@ -907,6 +910,116 @@ npm run verify:mcp           # 既存 MCP 回帰
 - eval は信頼できるローカル開発者向けの機能で、多層防御や権限分離は無い。公開ネットワークや本番ビルドでは旗を有効にしない
 - 生成 story は静的マークアップのみ。動的ロジック・イベントハンドラ・条件分岐は書けない（TSX も静的 JSX に限定）
 - `export_component` / `export_to_files` はキャンバスに描画済みのセルが必要（live DOM キャプチャ）。未描画の variant は `note` 付きで tree 無しになる
+
+## Phase 14（2026-12-10）: テスト側の「推測」を書かせない仕組み
+
+通し E2E で出た失敗 4 件（`@generated` 判定より先に許可ルート外で弾かれた / eval の二重 JSON / フィルタ後の古い要素 id / markdown 見出しの文言違い）は、いずれもテストが実装の文言・内部状態・操作順を推測して書いたことが原因だった。Phase 14 は、その推測を書かなくても済むようにするための足場を足す。製品の振る舞い（ツールの返り値・メッセージ・旗の挙動）は変えていない。追加はすべて後方互換で、既存の日本語 `message` はそのまま。
+
+### 1. 安定したエラーコード
+
+失敗理由のコードは `src/core/errors.ts` の `ERROR_CODES` に集約した。テストは文言ではなくこの値で判定する。コードは 3 経路すべてで運ぶ。
+
+| 経路 | コードの場所 |
+|---|---|
+| MCP ツール結果 | `content`（従来の text）＋ `_meta['storycanvas/code']`。text は不変 |
+| dev サーバー REST | レスポンス本文の `code` フィールド（`error` と併存） |
+| ページ eval | 結果 JSON の `code`（失敗時）。成功時の形は不変 |
+
+| コード | 意味 | 主な発生源 |
+|---|---|---|
+| `E_INVALID_ARGUMENT` | 引数の形・必須項目不足 | ツール入力検証、path 未指定 |
+| `E_INVALID_BODY` | リクエスト JSON が不正 | REST / agent の body 検証 |
+| `E_INVALID_SPEC` | story / component spec の検証失敗 | `validateStorySpec`、TSX 構文検査 |
+| `E_UNKNOWN_TOOL` | 未知のツール名 | `dispatch` |
+| `E_NOT_FOUND` | 対象（story・mark 等）が無い | story / mark 不在 |
+| `E_ELEMENT_NOT_FOUND` | 要素 id が現在の view に無い | `find` 後の再描画、未選択セル |
+| `E_OUTSIDE_ROOT` | 許可ルート外・プロジェクト外 | `write-guard`、`..` |
+| `E_FORBIDDEN_PATH` | 書込禁止セグメント・symlink | `.git` / `node_modules` 等、symlink |
+| `E_FORBIDDEN_ORIGIN` | Origin が許可外 | クロスオリジン要求 |
+| `E_ALREADY_EXISTS` | overwrite なしの既存上書き | `write_file`、story 重複 |
+| `E_NOT_GENERATED_FILE` | `@generated` 以外への編集 | `edit_generated_file`、TSX 書込 |
+| `E_DISABLED` | 旗・機能が無効 | 各 `ALLOW_*` off |
+| `E_TIMEOUT` | 時間切れ | eval timeout、results 待ち |
+| `E_UNSUPPORTED_PROTOCOL` | ページ protocol 不一致 | 旧 protocol ページ |
+| `E_METHOD_NOT_ALLOWED` | HTTP メソッド違い | `POST only` の経路 |
+| `E_TOO_LARGE` | 本文・コードが上限超え | 8MB body、64KB eval code 等 |
+| `E_UNSUPPORTED_EXT` | 拡張子が扱えない | 書込・撮影の拡張子 |
+| `E_UNKNOWN_FORMAT` | export 形式が未登録 | `export_component` |
+| `E_NO_PAGE` | ページ（タブ）未接続 | MCP → ページ転送 |
+| `E_PAGE_ERROR` | ページ転送・結果取得の失敗 | agent bridge |
+| `E_EXECUTION_FAILED` | コード実行そのものの失敗 | eval 例外、model build |
+| `E_HTTP_ERROR` | 上記に当てはまらない HTTP 失敗 | フォールバック |
+| `E_INTERNAL` | 想定外のサーバー内部エラー | 最終 catch |
+
+HTTP ステータスからのフォールバックは `codeForStatus`（400→`INVALID_ARGUMENT`、404→`NOT_FOUND`、405→`METHOD_NOT_ALLOWED`、409→`ALREADY_EXISTS`、413→`TOO_LARGE`、422→`INVALID_SPEC`、他→`HTTP_ERROR`）。サーバーが明示コードを返した場合はそちらを優先する。
+
+### 2. 共通 E2E キット `scripts/lib/e2e-kit.mjs`
+
+verify スクリプトは実装の細部を直接触らず、このキット越しに操作する。
+
+| 関数 | 役割 |
+|---|---|
+| `callTool(client, name, args)` | MCP 呼び出し。二重 JSON `{ok, value:"<json>"}` を自動展開し、`{ok, isError, text, json, value, code, ...}` を返す |
+| `expectErrorCode(target, 'E_...')` | 失敗とコードを確認。成功した場合・コード違いの場合に期待値と実際値と text を出す |
+| `waitFor(fn, {timeout, interval})` | 固定 sleep の代わりに条件をポーリング。最後の値／例外を cause に残す |
+| `freshFind(client, query)` | 操作直前に `find` を引き直して stale な id を隠す |
+| `withTarget(client, query, fn)` | 最初の一致が出るまで待ち、その要素に対して fn を実行 |
+| `withFilter(client, filter, fn)` | フィルタを張って実行し、`finally` で必ず元に戻す |
+| `exportText(result, formatId)` | `export_component` の結果から指定形式の本文を取り出す |
+| `describeStep(name, fn)` | 失敗時にどのステップのどの期待で落ちたかを `[name]` 付きで報告 |
+
+```js
+import { callTool, expectErrorCode, waitFor, withTarget } from './lib/e2e-kit.mjs';
+
+const added = await describeStep('create story', () =>
+  callTool(client, 'create_story', { spec, mode: 'json', mount: true })
+);
+await waitFor(() => callTool(client, 'stories').then((r) => r.json?.stories?.some((s) => s.id === spec.id)));
+
+await withTarget(client, { storyId: spec.id }, async (el) => callTool(client, 'center_cell', { id: el.id }));
+
+await expectErrorCode(
+  callTool(client, 'create_story', { spec, mode: 'tsx' }),
+  'E_DISABLED'
+);
+```
+
+### 3. 契約ファイル `contract/tools.json`
+
+`npm run gen:contract` が `mcpToolSpecs()` から `contract/tools.json`（protocol・errorCodes・toolCount・29 tools の name / description / JSON schema）を生成する。`npm run check:contract` は実装との差分（protocol / 件数 / 追加・削除 / schema 変更 / コード表）を表示して exit 1。verify スクリプトはツール数や一覧をハードコードせず、この契約と突き合わせる。生成物はコミット対象で、`npm test` に `check:contract` を含めた。
+
+### 4. テスト衛生チェック `scripts/check-test-hygiene.mjs`
+
+`scripts/verify-*.mjs` と `scripts/lib/*.mjs` を走査し、次の 3 種の「推測」を検出する（`npm run lint:test`、`npm test` に含む）。
+
+| ルール | 検出するもの | 直し方 |
+|---|---|---|
+| `ja-message-match` | 日本語のエラーメッセージ文字列との比較・`includes`・正規表現一致 | `expectErrorCode` でコード判定にする |
+| `raw-sleep` | `setTimeout` / `sleep` による固定待ち | `waitFor` で条件待ちにする |
+| `raw-element-id` | `find` を経由しない要素 id リテラル（`'e12'` 等） | `freshFind` / `withTarget` で取得する |
+
+検出例（いずれも 2026-12-10 の E2E 失敗に対応）:
+
+```
+scripts/verify-authoring.mjs:118  raw-sleep        await sleep(600);
+scripts/verify-authoring.mjs:121  ja-message-match  /1 セル/.test(added.text)
+scripts/verify-export-ui.mjs:64   ja-message-match  button.textContent === '生成'
+scripts/verify-agent-mcp.mjs:91   raw-element-id    callTool(client, 'center_cell', { id: 'e3' })
+```
+
+許可は 3 通り。`scripts/test-hygiene.config.json` にファイル＋ルール＋理由を書く（UI 専用スクリプトの `sleep` など）、行末に `// hygiene-allow: raw-sleep`、ファイル先頭に `// hygiene-allow-file: raw-sleep`。理由の無い許可は書かない。コメントと文字列は走査前にマスクするので、コメント内の日本語や id は誤検出しない。
+
+### 検証（Phase 14 時点）
+
+| 検証 | 結果 |
+|---|---|
+| `tsc` / `build` | exit 0 |
+| `check:contract` | `contract: OK（29 tools / protocol 2）` |
+| `lint:test` | `test-hygiene: OK（13 ファイル）` |
+| `test:unit` | 10 / 10 pass |
+| `verify:capabilities` / `verify:authoring` / `verify:eval` / `verify:export` / `verify:export-ui` / `verify:mcp` | すべて exit 0 |
+
+通し E2E で落ちていた 4 箇所は、いずれもコード判定・二重 JSON 展開・`freshFind`・`exportText` に置き換わり、文言や操作順に依存しなくなった。
 
 ## 既知の制約
 

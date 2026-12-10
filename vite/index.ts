@@ -1,4 +1,5 @@
 import type { Plugin } from 'vite';
+import { ERROR_CODES } from '../src/core/errors.ts';
 import { baselinePlugin } from './baselines';
 import { agentPlugin } from './agent';
 import { aiPlugin } from './ai';
@@ -20,8 +21,12 @@ export function storycanvasPlugin(opts: StorycanvasPluginOptions = {}): Plugin[]
       marksDir: opts.marksDir,
       acceptKind(kind) {
         if (kind !== 'eval') return null;
-        if (!state.flags.evalPage) return 'eval_page は無効です（STORYCANVAS_ALLOW_EVAL_PAGE=1）';
-        if (!state.pageCaps || !state.pageCaps.kinds.includes('eval')) return '接続中のページが eval に対応していません（リロードしてください）';
+        if (!state.flags.evalPage) {
+          return { message: 'eval_page は無効です（STORYCANVAS_ALLOW_EVAL_PAGE=1）', code: ERROR_CODES.DISABLED };
+        }
+        if (!state.pageCaps || !state.pageCaps.kinds.includes('eval')) {
+          return { message: '接続中のページが eval に対応していません（リロードしてください）', code: ERROR_CODES.DISABLED };
+        }
         return null;
       },
     }),

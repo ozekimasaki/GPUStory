@@ -1,12 +1,15 @@
 // オーサリング（JSON story / variant / component / file write / export_to_files）の検証。
 // 書込フラグを on、codeGen を off にした独立 dev サーバーで実行し、生成物は finally で消す。
+// 失敗は文言ではなく安定コード（E_DISABLED など）で判定する。
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { openSpace, finish, gotoReady, sleep } from './lib/ego-driver.mjs';
+import { openSpace, finish, gotoReady } from './lib/ego-driver.mjs';
 import { startVite } from './lib/verify-server.mjs';
+import { callTool, expectErrorCode, waitFor } from './lib/e2e-kit.mjs';
+import { ERROR_CODES } from '../src/core/errors.ts';
 
 const PORT = 5198;
 const STORY_ID = 'gen-verify-card';
@@ -66,17 +69,7 @@ export async function run(ego, _args, opts = {}) {
   try {
     await gotoReady(page, `${server.url}?mode=gpu&lod=0`, { settle: 1000 });
     await client.connect(new StdioClientTransport({ command: nodePath, args: [`${root}/mcp/server.mjs`, '--base', server.base] }));
-    const call = async (name, args = {}) => {
-      const r = await client.callTool({ name, arguments: args });
-      const text = r.content.find((c) => c.type === 'text')?.text ?? '';
-      let json = null;
-      try {
-        json = JSON.parse(text);
-      } catch {
-        // テキストのまま
-      }
-      return { isError: r.isError === true, text, json };
-    };
+    const call = (name, args = {}) => callTool(client, name, args);
 
     const checks = {};
     const caps = await call('capabilities');
@@ -101,36 +94,35 @@ export async function run(ego, _args, opts = {}) {
     const onDisk = JSON.parse(await fs.readFile(path.join(root, STORY_REL), 'utf8'));
     checks.variant = !variant.isError && onDisk.variants.length === 2 && onDisk.variants[1].id === 'alt';
 
-    // HMR 後の registry に alt が載るまで待つ（stories ツールで観測）。
-    const altVisible = await (async () => {
-      const until = Date.now() + 8000;
-      for (;;) {
+    // HMR 後の registry に alt が載るまで条件で待つ（stories ツールで観測）。
+    checks.variantHot = await waitFor(
+      async () => {
         const r = await call('stories', { storyId: STORY_ID });
-        if (r.json?.stories?.[0]?.variants?.some((v) => v.id === 'alt')) return true;
-        if (Date.now() > until) return false;
-        await sleep(300);
-      }
-    })();
-    checks.variantHot = altVisible;
+        return r.json?.stories?.[0]?.variants?.some((v) => v.id === 'alt');
+      },
+      { timeout: 8000, label: 'variant alt の HMR 反映' },
+    );
 
     const added = await call('add_instances', { storyId: STORY_ID, variantId: 'default', count: 1 });
-    checks.mounted = !added.isError && /1 セル/.test(added.text);
-    await sleep(1200);
+    checks.mounted = !added.isError && added.ok;
     const selected = await call('select_story', { storyId: STORY_ID });
     checks.selected = !selected.isError && selected.json?.selected >= 1;
-    await sleep(1500);
+    await page.waitForFunction('window.__scCanvas && window.__scCanvas.getStats().pending === 0', undefined, { timeout: 30000 });
 
     const noCode = await call('create_component', {
       spec: { name: 'VerifyBadge', markup: { tag: 'span', text: 'badge' } },
       dryRun: false,
     });
-    checks.codeGenOff = noCode.isError && /ALLOW_CODE_GEN/.test(noCode.text);
+    await expectErrorCode(noCode, ERROR_CODES.DISABLED, { label: 'create_component (codeGen off)' });
+    checks.codeGenOff = true;
 
     const tsx = await call('create_story', { spec, mode: 'tsx', dryRun: false });
-    checks.tsxOff = tsx.isError && /ALLOW_CODE_GEN/.test(tsx.text);
+    await expectErrorCode(tsx, ERROR_CODES.DISABLED, { label: 'create_story tsx (codeGen off)' });
+    checks.tsxOff = true;
 
     const invalid = await call('create_story', { spec: { ...spec, id: 'not-gen' } });
-    checks.invalidSpec = invalid.isError && /gen-/.test(invalid.text);
+    await expectErrorCode(invalid, ERROR_CODES.INVALID_SPEC, { label: 'create_story (invalid id)' });
+    checks.invalidSpec = true;
 
     const exp = await call('export_to_files', { storyId: STORY_ID, formatId: 'react', outDir: 'out/verify-export', overwrite: true });
     const expFiles = exp.json?.files ?? [];
@@ -141,7 +133,8 @@ export async function run(ego, _args, opts = {}) {
     const body = await fs.readFile(path.join(root, 'out/verify-write.txt'), 'utf8').catch(() => '');
     checks.wrote = !wrote.isError && body === 'hello';
     const again = await call('write_file', { path: 'out/verify-write.txt', content: 'hello2' });
-    checks.overwriteGuard = again.isError && /overwrite/.test(again.text);
+    await expectErrorCode(again, ERROR_CODES.ALREADY_EXISTS, { label: 'write_file (no overwrite)' });
+    checks.overwriteGuard = true;
 
     const edited = await call('edit_generated_file', {
       path: STORY_REL,

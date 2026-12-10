@@ -1,7 +1,15 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { ERROR_CODES } from '../src/core/errors.ts';
 
 const DEFAULT_BASE = 'http://localhost:5174';
+
+/** Error に安定コードを付ける（dispatch / テストは code で判定する）。 */
+function coded(message, code) {
+  const error = new Error(message);
+  error.code = code;
+  return error;
+}
 
 /** `--base <url>` > STORYCANVAS_URL > 既定値。 */
 export function resolveBase(argv = process.argv, env = process.env) {
@@ -38,15 +46,23 @@ export function createServerCaps({ base, repoDir, timeoutMs = 12000 } = {}) {
     const q = await http('/requests', json('POST', req));
     if (q.status !== 200) {
       const detail = q.body?.error ? `: ${q.body.error}` : '';
-      throw new Error(`dev server rejected the request (${q.status})${detail}`);
+      const code = typeof q.body?.code === 'string' ? q.body.code : ERROR_CODES.PAGE_ERROR;
+      throw coded(`dev server rejected the request (${q.status})${detail}`, code);
     }
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeout);
     try {
       const r = await fetch(`${API}/results/${req.id}`, { signal: ctrl.signal });
-      if (r.status === 404) throw new Error('page not connected (dev server + tab required)');
-      if (!r.ok) throw new Error(`result ${r.status}`);
+      if (r.status === 404) {
+        const body = await r.json().catch(() => null);
+        const code = body?.code === ERROR_CODES.TIMEOUT ? ERROR_CODES.TIMEOUT : ERROR_CODES.NO_PAGE;
+        throw coded('page not connected (dev server + tab required)', code);
+      }
+      if (!r.ok) throw coded(`result ${r.status}`, ERROR_CODES.PAGE_ERROR);
       return await r.json();
+    } catch (error) {
+      if (error?.name === 'AbortError') throw coded(`page timeout ${timeout}ms`, ERROR_CODES.TIMEOUT);
+      throw error;
     } finally {
       clearTimeout(timer);
     }
@@ -59,7 +75,8 @@ export function createServerCaps({ base, repoDir, timeoutMs = 12000 } = {}) {
     const r = await http('/capabilities');
     if (r.status !== 200) {
       const detail = r.body?.error ? `: ${r.body.error}` : '';
-      throw new Error(`capabilities unavailable (${r.status})${detail}`);
+      const code = typeof r.body?.code === 'string' ? r.body.code : ERROR_CODES.HTTP_ERROR;
+      throw coded(`capabilities unavailable (${r.status})${detail}`, code);
     }
     capsCache = { at: Date.now(), value: r.body };
     return r.body;
@@ -103,9 +120,9 @@ export function createToolEnv(caps, { pageTimeoutMs = 20000 } = {}) {
     server: caps,
     async forward(name, args) {
       const r = await caps.requestPage({ id: caps.newId(), kind: 'tool', name, arguments: args }, pageTimeoutMs);
-      // ページ側ツールが失敗しても result は返るので、その文言をそのまま伝える。
+      // ページ側ツールが失敗しても result は返るので、その文言とコードをそのまま伝える。
       if (r.result) return r.result;
-      return { ok: false, text: r.error ?? 'page error' };
+      return { ok: false, text: r.error ?? 'page error', ...(r.code ? { code: r.code } : {}) };
     },
   };
 }

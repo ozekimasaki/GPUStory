@@ -23,9 +23,14 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
     const content = [];
     if (result.image) content.push({ type: 'image', data: result.image.pngBase64, mimeType: 'image/png' });
     content.push({ type: 'text', text: result.text });
-    return { content, isError: !result.ok };
+    // text は従来どおり。失敗コードだけを _meta に載せ、文言に依存しないテストを可能にする。
+    return { content, isError: !result.ok, ...(result.code ? { _meta: { 'storycanvas/code': result.code } } : {}) };
   } catch (e) {
-    return { content: [{ type: 'text', text: String(e?.message ?? e) }], isError: true };
+    return {
+      content: [{ type: 'text', text: String(e?.message ?? e) }],
+      isError: true,
+      _meta: { 'storycanvas/code': e?.code ?? 'E_INTERNAL' },
+    };
   }
 });
 

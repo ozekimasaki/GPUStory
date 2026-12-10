@@ -3,6 +3,8 @@ import type { PluginContext } from '../plugins/types.ts';
 import type { AgentRequest, AgentResult, AgentViewPayload, MarkRecord } from '../../vite/agent.ts';
 import type { ExportFile, ExportModel } from '../export/types.ts';
 import type { ExportFormatInfo } from '../export/index.ts';
+import { ERROR_CODES, codeForStatus, errorCodeOf, isErrorCode } from './errors.ts';
+import type { ErrorCode } from './errors.ts';
 
 export interface ToolSchema {
   type: 'object';
@@ -28,6 +30,8 @@ export interface ToolResult {
   text: string;
   /** 人が読む 1 行。AI のログとツール結果メッセージに使う。 */
   summary?: string;
+  /** 失敗理由の安定コード。テストは文言ではなくこれで判定する。 */
+  code?: ErrorCode;
   image?: Shot;
 }
 
@@ -53,6 +57,8 @@ export interface EvalOutcome {
   value?: string;
   logs?: unknown[];
   error?: string;
+  /** 失敗理由の安定コード（timeout は E_TIMEOUT）。 */
+  code?: string;
   durationMs?: number;
 }
 
@@ -117,7 +123,7 @@ export interface ToolEnv {
 }
 
 const done = (text: string, summary = text): ToolResult => ({ ok: true, text, summary });
-const fail = (text: string): ToolResult => ({ ok: false, text });
+const fail = (text: string, code?: ErrorCode): ToolResult => ({ ok: false, text, ...(code ? { code } : {}) });
 
 const str = (v: unknown, fallback = ''): string => (typeof v === 'string' ? v : fallback);
 const num = (v: unknown, fallback: number): number => (typeof v === 'number' && Number.isFinite(v) ? v : fallback);
@@ -207,19 +213,34 @@ function serverTool(def: ServerTool): ServerTool {
 }
 
 /** ページ側ツールをサーバーから転送して呼ぶ（失敗は ToolResult として返す）。 */
+function agentResultCode(r: AgentResult): ErrorCode | undefined {
+  return isErrorCode(r.code) ? r.code : undefined;
+}
+
 async function pageCall(caps: ServerCaps, name: string, args: Record<string, unknown>): Promise<ToolResult> {
   try {
     const r = await caps.requestPage({ id: caps.newId(), kind: 'tool', name, arguments: args });
     if (r.result) return r.result as ToolResult;
-    return fail(r.error ?? 'page error');
+    return fail(r.error ?? 'page error', agentResultCode(r) ?? ERROR_CODES.PAGE_ERROR);
   } catch (e) {
-    return fail(String(e instanceof Error ? e.message : e));
+    return fail(String(e instanceof Error ? e.message : e), errorCodeOf(e) ?? ERROR_CODES.PAGE_ERROR);
   }
 }
 
+function evalFail(out: { error?: string; code?: unknown }): ToolResult {
+  const code = isErrorCode(out.code)
+    ? out.code
+    : /^timeout\b/i.test(out.error ?? '')
+      ? ERROR_CODES.TIMEOUT
+      : ERROR_CODES.EXECUTION_FAILED;
+  return fail(JSON.stringify(out), code);
+}
+
 function httpFail(r: HttpResult): ToolResult {
-  const err = (r.body as { error?: unknown } | null)?.error;
-  return fail(typeof err === 'string' && err ? err : `dev server: HTTP ${r.status}`);
+  const body = r.body as { error?: unknown; code?: unknown } | null;
+  const err = body?.error;
+  const code = isErrorCode(body?.code) ? body.code : codeForStatus(r.status);
+  return fail(typeof err === 'string' && err ? err : `dev server: HTTP ${r.status}`, code);
 }
 
 /** アダプタが返す相対パスを、区切りごとに許可文字だけへ正規化する。 */
@@ -261,9 +282,9 @@ const BASE_TOOLS: ToolDef[] = [
     run(args, caps) {
       const { ctx } = caps;
       const key = targetKey(ctx, args);
-      if (!key) return fail('セルが選択されていません');
+      if (!key) return fail('セルが選択されていません', ERROR_CODES.INVALID_ARGUMENT);
       const rect = ctx.actions.getCellRect(key);
-      if (!rect) return fail(`セル ${key} が見つかりません`);
+      if (!rect) return fail(`セル ${key} が見つかりません`, ERROR_CODES.ELEMENT_NOT_FOUND);
       const bounds = ctx.layout.bounds;
       const next = {
         ...rect,
@@ -284,8 +305,8 @@ const BASE_TOOLS: ToolDef[] = [
     run(args, caps) {
       const { ctx } = caps;
       const key = targetKey(ctx, args);
-      if (!key) return fail('セルが選択されていません');
-      if (!ctx.actions.getCellRect(key)) return fail(`セル ${key} が見つかりません`);
+      if (!key) return fail('セルが選択されていません', ERROR_CODES.INVALID_ARGUMENT);
+      if (!ctx.actions.getCellRect(key)) return fail(`セル ${key} が見つかりません`, ERROR_CODES.ELEMENT_NOT_FOUND);
       ctx.actions.focusCell(key);
       return done(`${key} へカメラを寄せました`);
     },
@@ -303,9 +324,9 @@ const BASE_TOOLS: ToolDef[] = [
     run(args, caps) {
       const { ctx } = caps;
       const key = targetKey(ctx, args);
-      if (!key) return fail('セルが選択されていません');
+      if (!key) return fail('セルが選択されていません', ERROR_CODES.INVALID_ARGUMENT);
       const rect = ctx.actions.getCellRect(key);
-      if (!rect) return fail(`セル ${key} が見つかりません`);
+      if (!rect) return fail(`セル ${key} が見つかりません`, ERROR_CODES.ELEMENT_NOT_FOUND);
       const clamped = clampInto({ ...rect, x: rect.x + num(args.dx, 0), y: rect.y + num(args.dy, 0) }, ctx.layout.bounds);
       ctx.actions.moveCell(key, clamped);
       return done(`${key} を (${Math.round(clamped.x)}, ${Math.round(clamped.y)}) へ移動`);
@@ -331,13 +352,13 @@ const BASE_TOOLS: ToolDef[] = [
       const { ctx } = caps;
       const storyIdArg = str(args.storyId);
       const summary = storyIdArg ? ctx.stories.find((s) => s.id === storyIdArg) : undefined;
-      if (storyIdArg && !summary) return fail(`story ${storyIdArg} が見つかりません`);
+      if (storyIdArg && !summary) return fail(`story ${storyIdArg} が見つかりません`, ERROR_CODES.NOT_FOUND);
       const inst = ctx.layout.instances.find((i) => i.key === ctx.selectionKey) ?? ctx.layout.instances[0];
       // 空キャンバスでは storyId 指定があれば story の既定値から組み立てる（生成ストーリーの初期配置用）。
-      if (!inst && !summary) return fail('表示中のセルがありません（storyId を指定してください）');
+      if (!inst && !summary) return fail('表示中のセルがありません（storyId を指定してください）', ERROR_CODES.NOT_FOUND);
       const storyId = summary?.id ?? inst!.storyId;
       const variantId = (str(args.variantId) || inst?.variantId || summary?.variants[0]?.id || '').split('#')[0];
-      if (!variantId) return fail('variantId を特定できません');
+      if (!variantId) return fail('variantId を特定できません', ERROR_CODES.NOT_FOUND);
       const theme = args.theme === 'light' || args.theme === 'dark' ? args.theme : (inst?.theme ?? 'light');
       const width = num(args.width, inst?.width ?? summary?.widths?.[0] ?? 375);
       const locale = str(args.locale) || inst?.locale || summary?.locales?.[0] || 'ja';
@@ -350,7 +371,7 @@ const BASE_TOOLS: ToolDef[] = [
         locale,
         count,
       });
-      if (added === 0) return fail('対象の story / variant が見つかりません');
+      if (added === 0) return fail('対象の story / variant が見つかりません', ERROR_CODES.NOT_FOUND);
       return done(`${added} セルを追加（${storyId} ${variantId} ${theme} ${width} ${locale}）`);
     },
   }),
@@ -375,16 +396,16 @@ const BASE_TOOLS: ToolDef[] = [
       const kind = args.kind === 'note' || args.kind === 'connect' ? args.kind : 'pin';
       const targetId = str(args.target);
       const toId = str(args.to) || undefined;
-      if (kind === 'connect' && (!targetId || !toId)) return fail('connect には target（始点）と to（終点）の要素 id が必要です');
+      if (kind === 'connect' && (!targetId || !toId)) return fail('connect には target（始点）と to（終点）の要素 id が必要です', ERROR_CODES.INVALID_ARGUMENT);
       let target: Element | Point | null | undefined;
       if (targetId) {
-        if (!agent) return fail(NO_AGENT);
+        if (!agent) return fail(NO_AGENT, ERROR_CODES.NO_PAGE);
         const el = agent.element(targetId);
-        if (!el) return fail(`要素 ${targetId} が見つかりません`);
+        if (!el) return fail(`要素 ${targetId} が見つかりません`, ERROR_CODES.ELEMENT_NOT_FOUND);
         target = el;
       }
       const mark = await ctx.actions.addMark({ kind, text: str(args.text) || undefined, toId, target });
-      if (!mark) return fail('注釈を置けませんでした（対象が見つかりません）');
+      if (!mark) return fail('注釈を置けませんでした（対象が見つかりません）', ERROR_CODES.ELEMENT_NOT_FOUND);
       return done(JSON.stringify({ id: mark.id, applied: true }), `注釈を追加: ${mark.kind} ${mark.id.slice(0, 8)}`);
     },
   }),
@@ -433,7 +454,7 @@ const BASE_TOOLS: ToolDef[] = [
     },
     scope: 'page',
     run(args, caps) {
-      if (!caps.agent) return fail(NO_AGENT);
+      if (!caps.agent) return fail(NO_AGENT, ERROR_CODES.NO_PAGE);
       const payload = caps.agent.view();
       const r = args.rect;
       const view = r && typeof r === 'object' ? withinRect(payload.view as AgentElement[], r as Rect) : payload.view;
@@ -450,7 +471,7 @@ const BASE_TOOLS: ToolDef[] = [
     },
     scope: 'page',
     run(args, caps) {
-      if (!caps.agent) return fail(NO_AGENT);
+      if (!caps.agent) return fail(NO_AGENT, ERROR_CODES.NO_PAGE);
       const payload = caps.agent.view();
       const q = str(args.query).toLowerCase();
       const all = flatten(payload.view as AgentElement[]);
@@ -471,10 +492,10 @@ const BASE_TOOLS: ToolDef[] = [
     },
     scope: 'page',
     async run(args, caps) {
-      if (!caps.agent) return fail(NO_AGENT);
+      if (!caps.agent) return fail(NO_AGENT, ERROR_CODES.NO_PAGE);
       const target = str(args.target);
-      if (!target) return fail('target が必要です');
-      if (target !== 'view' && !caps.agent.element(target)) return fail(`要素 ${target} が見つかりません`);
+      if (!target) return fail('target が必要です', ERROR_CODES.INVALID_ARGUMENT);
+      if (target !== 'view' && !caps.agent.element(target)) return fail(`要素 ${target} が見つかりません`, ERROR_CODES.ELEMENT_NOT_FOUND);
       const shot = await caps.agent.capture(target, num(args.scale, 1));
       return {
         ok: true,
@@ -501,9 +522,9 @@ const BASE_TOOLS: ToolDef[] = [
     scope: 'server',
     async run(args, caps) {
       const id = str(args.id);
-      if (!id) return fail('id が必要です');
+      if (!id) return fail('id が必要です', ERROR_CODES.INVALID_ARGUMENT);
       const del = await caps.del(`/marks/${encodeURIComponent(id)}`);
-      if (del.status !== 200) return fail(`delete failed (${del.status})`);
+      if (del.status !== 200) return fail(`delete failed (${del.status})`, codeForStatus(del.status));
       await caps.requestPage({ id: caps.newId(), kind: 'mark:remove', markId: id }).catch(() => null);
       return done(JSON.stringify({ id, removed: true }), `注釈を削除: ${id.slice(0, 8)}`);
     },
@@ -519,10 +540,10 @@ const BASE_TOOLS: ToolDef[] = [
     scope: 'server',
     async run(args, caps) {
       const id = str(args.id);
-      if (!id) return fail('id が必要です');
+      if (!id) return fail('id が必要です', ERROR_CODES.INVALID_ARGUMENT);
       const resolved = args.resolved !== false;
       const patched = await caps.patch(`/marks/${encodeURIComponent(id)}`, { resolved });
-      if (patched.status !== 200) return fail(`resolve failed (${patched.status})`);
+      if (patched.status !== 200) return fail(`resolve failed (${patched.status})`, codeForStatus(patched.status));
       const mark = (patched.body as { mark?: MarkRecord } | null)?.mark;
       // タブ側の描画を切り替える（解決済みは描かない）。タブが無い場合は保存だけ成功させる。
       if (mark) await caps.requestPage({ id: caps.newId(), kind: 'mark:add', mark }).catch(() => null);
@@ -631,7 +652,7 @@ const AUTHORING_TOOLS: ToolDef[] = [
     run(args, caps) {
       const { ctx } = caps;
       const storyId = str(args.storyId);
-      if (!storyId) return fail('storyId が必要です');
+      if (!storyId) return fail('storyId が必要です', ERROR_CODES.INVALID_ARGUMENT);
       const variantId = str(args.variantId);
       const theme = args.theme === 'light' || args.theme === 'dark' ? args.theme : '';
       const width = typeof args.width === 'number' ? args.width : null;
@@ -646,7 +667,7 @@ const AUTHORING_TOOLS: ToolDef[] = [
             (!locale || i.locale === locale),
         )
         .map((i) => i.key);
-      if (keys.length === 0) return fail(`${storyId} に一致するセルがありません`);
+      if (keys.length === 0) return fail(`${storyId} に一致するセルがありません`, ERROR_CODES.ELEMENT_NOT_FOUND);
       const selected = ctx.actions.selectKeys(keys);
       return done(JSON.stringify({ storyId, selected, keys }), `${selected} セルを選択`);
     },
@@ -669,14 +690,14 @@ const AUTHORING_TOOLS: ToolDef[] = [
     ai: true,
     run(args, caps) {
       const storyId = str(args.storyId);
-      if (!storyId) return fail('storyId が必要です');
+      if (!storyId) return fail('storyId が必要です', ERROR_CODES.INVALID_ARGUMENT);
       const hook = caps.export;
-      if (!hook) return fail('export は利用できません（ページの export provider が未登録です）');
+      if (!hook) return fail('export は利用できません（ページの export provider が未登録です）', ERROR_CODES.DISABLED);
       let model: ExportModel;
       try {
         model = hook.build(storyId);
       } catch (e) {
-        return fail(`export model を構築できません: ${String(e instanceof Error ? e.message : e)}`);
+        return fail(`export model を構築できません: ${String(e instanceof Error ? e.message : e)}`, ERROR_CODES.EXECUTION_FAILED);
       }
       const available = hook.formats();
       const known = new Set(available.map((f) => f.id));
@@ -686,7 +707,7 @@ const AUTHORING_TOOLS: ToolDef[] = [
           ? args.formats.filter((v): v is string => typeof v === 'string')
           : [str(args.formatId, 'react')];
       const unknown = requested.filter((id) => !known.has(id));
-      if (unknown.length > 0) return fail(`未登録の形式: ${unknown.join(', ')}（利用可能: ${available.map((f) => f.id).join(', ')}）`);
+      if (unknown.length > 0) return fail(`未登録の形式: ${unknown.join(', ')}（利用可能: ${available.map((f) => f.id).join(', ')}）`, ERROR_CODES.UNKNOWN_FORMAT);
       const output: { formatId: string; files: ExportFile[] }[] = [];
       let bytes = 0;
       try {
@@ -696,9 +717,9 @@ const AUTHORING_TOOLS: ToolDef[] = [
           output.push({ formatId: id, files });
         }
       } catch (e) {
-        return fail(`export 生成に失敗: ${String(e instanceof Error ? e.message : e)}`);
+        return fail(`export 生成に失敗: ${String(e instanceof Error ? e.message : e)}`, ERROR_CODES.EXECUTION_FAILED);
       }
-      if (bytes > 4 * 1024 * 1024) return fail(`出力が大きすぎます（${bytes} 文字）。形式を絞ってください`);
+      if (bytes > 4 * 1024 * 1024) return fail(`出力が大きすぎます（${bytes} 文字）。形式を絞ってください`, ERROR_CODES.TOO_LARGE);
       return done(
         JSON.stringify({
           storyId: model.storyId,
@@ -727,11 +748,11 @@ const AUTHORING_TOOLS: ToolDef[] = [
     ai: true,
     async run(args, caps) {
       const code = str(args.code);
-      if (!code) return fail('code が必要です');
-      if (!caps.eval) return fail('eval_page は利用できません（ページが eval に対応していません）');
+      if (!code) return fail('code が必要です', ERROR_CODES.INVALID_ARGUMENT);
+      if (!caps.eval) return fail('eval_page は利用できません（ページが eval に対応していません）', ERROR_CODES.DISABLED);
       const timeout = Math.min(30000, Math.max(100, Math.round(num(args.timeoutMs, 5000))));
       const out = await caps.eval.run(code, timeout);
-      return out.ok ? done(JSON.stringify(out), 'eval_page: ok') : fail(JSON.stringify(out));
+      return out.ok ? done(JSON.stringify(out), 'eval_page: ok') : evalFail(out);
     },
   }),
   serverTool({
@@ -776,7 +797,7 @@ const AUTHORING_TOOLS: ToolDef[] = [
     ai: true,
     async run(args, caps) {
       const spec = args.spec;
-      if (!spec || typeof spec !== 'object') return fail('spec（object）が必要です');
+      if (!spec || typeof spec !== 'object') return fail('spec（object）が必要です', ERROR_CODES.INVALID_ARGUMENT);
       const mode = args.mode === 'tsx' ? 'tsx' : 'json';
       const dryRun = args.dryRun !== false;
       const r = await caps.post('/scaffold/story', {
@@ -826,8 +847,8 @@ const AUTHORING_TOOLS: ToolDef[] = [
     async run(args, caps) {
       const storyId = str(args.storyId);
       const variant = args.variant;
-      if (!storyId) return fail('storyId が必要です');
-      if (!variant || typeof variant !== 'object') return fail('variant（object）が必要です');
+      if (!storyId) return fail('storyId が必要です', ERROR_CODES.INVALID_ARGUMENT);
+      if (!variant || typeof variant !== 'object') return fail('variant（object）が必要です', ERROR_CODES.INVALID_ARGUMENT);
       const dryRun = args.dryRun !== false;
       const r = await caps.post('/scaffold/variant', {
         storyId,
@@ -857,7 +878,7 @@ const AUTHORING_TOOLS: ToolDef[] = [
     ai: true,
     async run(args, caps) {
       const spec = args.spec;
-      if (!spec || typeof spec !== 'object') return fail('spec（object）が必要です');
+      if (!spec || typeof spec !== 'object') return fail('spec（object）が必要です', ERROR_CODES.INVALID_ARGUMENT);
       const dryRun = args.dryRun !== false;
       const r = await caps.post('/scaffold/component', {
         spec,
@@ -887,8 +908,8 @@ const AUTHORING_TOOLS: ToolDef[] = [
     ai: true,
     async run(args, caps) {
       const path = str(args.path);
-      if (!path) return fail('path が必要です');
-      if (typeof args.content !== 'string') return fail('content（string）が必要です');
+      if (!path) return fail('path が必要です', ERROR_CODES.INVALID_ARGUMENT);
+      if (typeof args.content !== 'string') return fail('content（string）が必要です', ERROR_CODES.INVALID_ARGUMENT);
       const r = await caps.post('/files/write', {
         path,
         content: args.content,
@@ -921,7 +942,7 @@ const AUTHORING_TOOLS: ToolDef[] = [
     ai: true,
     async run(args, caps) {
       const storyId = str(args.storyId);
-      if (!storyId) return fail('storyId が必要です');
+      if (!storyId) return fail('storyId が必要です', ERROR_CODES.INVALID_ARGUMENT);
       const page = await pageCall(caps, 'export_component', {
         storyId,
         ...(args.all === true ? { all: true } : {}),
@@ -933,7 +954,7 @@ const AUTHORING_TOOLS: ToolDef[] = [
       try {
         parsed = JSON.parse(page.text) as typeof parsed;
       } catch {
-        return fail('export_component の出力を解釈できません');
+        return fail('export_component の出力を解釈できません', ERROR_CODES.PAGE_ERROR);
       }
       let base = str(args.outDir);
       if (!base) {
@@ -941,14 +962,14 @@ const AUTHORING_TOOLS: ToolDef[] = [
         const dir = (cap.body as { server?: { exportDir?: unknown } } | null)?.server?.exportDir;
         base = typeof dir === 'string' && dir ? dir : 'out/exports';
       }
-      if (!SAFE_SEGMENT.test(storyId)) return fail(`storyId をパスに使えません: ${storyId}`);
+      if (!SAFE_SEGMENT.test(storyId)) return fail(`storyId をパスに使えません: ${storyId}`, ERROR_CODES.INVALID_ARGUMENT);
       const root = `${base.replace(/\/+$/, '')}/${storyId}`;
       const written: { formatId: string; path: string; bytes: number }[] = [];
       for (const out of parsed.output ?? []) {
-        if (!SAFE_SEGMENT.test(out.formatId)) return fail(`formatId をパスに使えません: ${out.formatId}`);
+        if (!SAFE_SEGMENT.test(out.formatId)) return fail(`formatId をパスに使えません: ${out.formatId}`, ERROR_CODES.INVALID_ARGUMENT);
         for (const file of out.files) {
           const rel = safeRelPath(file.path);
-          if (!rel) return fail(`出力パスが不正です: ${file.path}`);
+          if (!rel) return fail(`出力パスが不正です: ${file.path}`, ERROR_CODES.INVALID_ARGUMENT);
           const path = `${root}/${out.formatId}/${rel}`;
           const r = await caps.post('/files/write', {
             path,
@@ -983,10 +1004,10 @@ const AUTHORING_TOOLS: ToolDef[] = [
     ai: true,
     async run(args, caps) {
       const target = str(args.target);
-      if (!target) return fail('target が必要です');
+      if (!target) return fail('target が必要です', ERROR_CODES.INVALID_ARGUMENT);
       const page = await pageCall(caps, 'capture', { target, scale: num(args.scale, 1) });
       if (!page.ok) return page;
-      if (!page.image) return fail('capture に画像が含まれていません');
+      if (!page.image) return fail('capture に画像が含まれていません', ERROR_CODES.EXECUTION_FAILED);
       const safeTarget = SAFE_SEGMENT.test(target) ? target : 'element';
       const path = str(args.out) || `out/captures/${safeTarget}-${Date.now()}.png`;
       const r = await caps.post('/files/write', {
@@ -1017,8 +1038,8 @@ const AUTHORING_TOOLS: ToolDef[] = [
     ai: true,
     async run(args, caps) {
       const path = str(args.path);
-      if (!path) return fail('path が必要です');
-      if (typeof args.content !== 'string') return fail('content（string）が必要です');
+      if (!path) return fail('path が必要です', ERROR_CODES.INVALID_ARGUMENT);
+      if (typeof args.content !== 'string') return fail('content（string）が必要です', ERROR_CODES.INVALID_ARGUMENT);
       const r = await caps.post('/files/write', {
         path,
         content: args.content,
@@ -1045,12 +1066,12 @@ const AUTHORING_TOOLS: ToolDef[] = [
     ai: true,
     async run(args, caps) {
       const code = str(args.code);
-      if (!code) return fail('code が必要です');
+      if (!code) return fail('code が必要です', ERROR_CODES.INVALID_ARGUMENT);
       const timeoutMs = Math.min(30000, Math.max(1000, Math.round(num(args.timeoutMs, 5000))));
       const r = await caps.post('/eval', { code, timeoutMs });
       if (r.status !== 200) return httpFail(r);
-      const body = r.body as { ok?: boolean; error?: string } | null;
-      return body?.ok === false ? fail(JSON.stringify(body)) : done(JSON.stringify(body), 'eval_node: ok');
+      const body = r.body as { ok?: boolean; error?: string; code?: unknown } | null;
+      return body?.ok === false ? evalFail(body) : done(JSON.stringify(body), 'eval_node: ok');
     },
   }),
 ];
@@ -1086,17 +1107,17 @@ export function mcpToolSpecs(): ToolSpec[] {
 
 export async function dispatch(name: string, rawArgs: unknown, env: ToolEnv): Promise<ToolResult> {
   const def = toolByName(name);
-  if (!def) return fail(`未知のツール: ${name}`);
+  if (!def) return fail(`未知のツール: ${name}`, ERROR_CODES.UNKNOWN_TOOL);
   const args = parseArgs(rawArgs);
   try {
     if (def.scope === 'page') {
       if (env.page) return await def.run(args, env.page);
       if (env.forward) return await env.forward(def.name, args);
-      return fail(NO_AGENT);
+      return fail(NO_AGENT, ERROR_CODES.NO_PAGE);
     }
-    if (!env.server) return fail('サーバー側の実行環境がありません');
+    if (!env.server) return fail('サーバー側の実行環境がありません', ERROR_CODES.INTERNAL);
     return await def.run(args, env.server);
   } catch (e) {
-    return fail(String(e instanceof Error ? e.message : e));
+    return fail(String(e instanceof Error ? e.message : e), errorCodeOf(e) ?? ERROR_CODES.INTERNAL);
   }
 }

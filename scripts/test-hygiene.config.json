@@ -1,0 +1,49 @@
+{
+  "allow": [
+    {
+      "file": "scripts/lib/ego-driver.mjs",
+      "rule": "raw-sleep",
+      "reason": "sleep の定義と、ego lite の TaskSpace 準備待ち（ブラウザ状態を条件で観測できない箇所）"
+    },
+    {
+      "file": "scripts/lib/verify-server.mjs",
+      "rule": "raw-sleep",
+      "reason": "vite 起動/停止のポーリングは子プロセス待ちで、テスト側の条件待ちではない"
+    },
+    {
+      "file": "scripts/verify-csf.mjs",
+      "rule": "raw-sleep",
+      "reason": "GPU 描画の settle を観測する手段が無く、描画完了を固定時間で待っている（UI 検証）"
+    },
+    {
+      "file": "scripts/verify-drill.mjs",
+      "rule": "raw-sleep",
+      "reason": "ダブルクリック後のカメラ遷移など、アニメーション完了を固定時間で待っている（UI 検証）"
+    },
+    {
+      "file": "scripts/verify-kpi.mjs",
+      "rule": "raw-sleep",
+      "reason": "フレーム時間の測定区間そのものが時間ベース（UI 検証）"
+    },
+    {
+      "file": "scripts/verify-locale.mjs",
+      "rule": "raw-sleep",
+      "reason": "言語切替後の描画 settle（UI 検証）"
+    },
+    {
+      "file": "scripts/verify-locale.mjs",
+      "rule": "ja-message-match",
+      "reason": "ロケール検証は表示コピー（キャンセル等）そのものを検証対象にしている"
+    },
+    {
+      "file": "scripts/verify-export-ui.mjs",
+      "rule": "raw-sleep",
+      "reason": "形式切替後のプレビュー描画 settle（UI 検証）"
+    },
+    {
+      "file": "scripts/verify-export-ui.mjs",
+      "rule": "ja-message-match",
+      "reason": "UI のボタンラベル（生成）自体を検証対象にしている"
+    }
+  ]
+}

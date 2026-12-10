@@ -1,6 +1,6 @@
 import { createAgentView, createMarks, toBlob } from '../canvas/adapter';
 import type { AgentElement, GpuCanvas, Marks, Point, Rect } from '../canvas/adapter';
-import { dispatch } from '../core/index.ts';
+import { dispatch, ERROR_CODES } from '../core/index.ts';
 import type { AgentCaps, EvalCaps, ExportHook } from '../core/index.ts';
 import { AGENT_PROTOCOL } from '../core/protocol.ts';
 import type { PluginContext } from '../plugins/types';
@@ -263,12 +263,19 @@ export function startAgentBridge(opts: AgentBridgeOptions): AgentBridge {
         const AsyncFunction = (async function () {}).constructor as new (body: string) => () => Promise<unknown>;
         const fn = new AsyncFunction(code);
         const timeout = new Promise<never>((_resolve, reject) => {
-          timer = window.setTimeout(() => reject(new Error(`timeout ${timeoutMs}ms（タブは停止しない可能性があります）`)), timeoutMs);
+          timer = window.setTimeout(() => {
+            const error = new Error(`timeout ${timeoutMs}ms（タブは停止しない可能性があります）`) as Error & { code?: string };
+            error.code = ERROR_CODES.TIMEOUT;
+            reject(error);
+          }, timeoutMs);
         });
         const value = await Promise.race([fn(), timeout]);
         return { ok: true, value: serialize(value), durationMs: Math.round(performance.now() - started) };
       } catch (e) {
-        return { ok: false, error: String(e instanceof Error ? (e.stack ?? e.message) : e), durationMs: Math.round(performance.now() - started) };
+        const message = String(e instanceof Error ? (e.stack ?? e.message) : e);
+        const timeoutError = (e as { code?: string } | null)?.code === ERROR_CODES.TIMEOUT;
+        const code = timeoutError ? ERROR_CODES.TIMEOUT : ERROR_CODES.EXECUTION_FAILED;
+        return { ok: false, error: message, code, durationMs: Math.round(performance.now() - started) };
       } finally {
         if (timer !== null) window.clearTimeout(timer);
       }
@@ -292,7 +299,7 @@ export function startAgentBridge(opts: AgentBridgeOptions): AgentBridge {
         const ctx = opts.ctx();
         if (!ctx) return { id: req.id, ok: false, error: 'page not ready' };
         const result = await dispatch(req.name, req.arguments ?? {}, { page: { ctx, agent: agentCaps(), export: exportCaps(), eval: evalCaps() } });
-        return { id: req.id, ok: result.ok, result };
+        return { id: req.id, ok: result.ok, ...(result.code ? { code: result.code } : {}), result };
       }
       if (req.kind === 'mark:add') {
         return { id: req.id, ok: applyRecord(req.mark), count: records.size };
