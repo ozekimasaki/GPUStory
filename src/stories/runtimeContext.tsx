@@ -81,6 +81,11 @@ function readPath(source: Record<string, unknown>, key: string): unknown {
   return node;
 }
 
+export function useLoaderData<T = Record<string, unknown>>(): T {
+  const runtimeValue = useContext(RuntimeContext);
+  return (runtimeValue?.context.loaded ?? {}) as T;
+}
+
 export function useParameter<T>(key: string, defaultValue?: T): T {
   const runtimeValue = useContext(RuntimeContext);
   const value = readPath(runtimeValue?.parameters ?? {}, key);

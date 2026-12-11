@@ -1291,6 +1291,54 @@ console error 0 / 4xx 0）。既存の `verify:*` 20 スイート（`verify:csf`
 画面キャプチャの競合。閾値は据え置き）。
 証拠は `../GPUStory-verify/phase3/`。
 
+## Storybook v8 パリティ（Phase 4: toolbar globals）
+
+Phase 4 は toolbar から viewport、背景、measure、outline、UI theme、zoom を操作する。
+
+- `globalTypes[key].toolbar.items` を汎用メニューとして描画し、viewport プリセット 4 種
+  （回転で幅と高さを入れ替え）、背景（色 / 画像 URL / grid）、measure の寸法バッジ、outline、
+  UI theme（system / light / dark）、zoom 50〜200%、fullscreen を追加した。
+- グローバルは URL `globals=` に上書き分だけ載せ、UI theme と zoom は `localStorage` に保存する。
+  UI theme は `html.dark` と `color-scheme`、キャンバス背景に反映する。
+- 検証用に `data-viewport` / `data-viewport-rotated` / `data-backgrounds` / `data-measure` /
+  `data-outline` / `data-zoom` と `window.__scToolbar` を公開する。
+
+検証（2026-12-11・ego lite）: `verify:toolbar` 合格（viewport 4 プリセットと rotate、背景色 /
+画像 / grid、measure、outline、UI theme 3 値と `html.dark`、zoom 150%、URL 復元、
+console error 0 / 4xx 0。fullscreen はブラウザ権限依存のため API の存在まで）。`verify:*`
+21 スイートと unit 64 tests も合格。KPI は **fail**（VRT 中央値 12,923 ms、DOM 中央値
+57.0 fps）。開始時 load 3.6〜4.9 / 10 でも再現し、実行中は WindowServer / VCam / Qoder /
+ego renderer が併走していたためホストの GPU・画面キャプチャ競合と判断した。閾値・テスト・
+製品挙動は変えていない。証拠は `../GPUStory-verify/phase4/`。
+
+## Storybook v8 パリティ（Phase 5: interactions / lifecycle）
+
+Phase 5 は loaders / play / beforeEach / afterEach と Interactions パネルを実装する。
+
+- preview / meta / story の loaders / beforeEach / afterEach を順に連結し、play は最寄りの定義を使う。
+  loader の戻り値は `loaded` として render と play の context に渡し、`useLoaderData` で読める。
+- セル単位の実行 store が run、phase、step、loaded、error を保持する。`step()` は入れ子の深さを
+  保って running → done / error を記録し、play は直列化して step の記録先を混ぜない。
+- `storybook/test` に `expect`（基本 / asymmetric / spy / Promise）、`step`、`userEvent`、
+  `within` / `screen`、`fireEvent`、`waitFor`、`spyOn` を追加依存なしで実装した。
+  play には `loaded`、`canvasElement`、`canvas`、`userEvent`、`expect`、`fireEvent`、
+  `waitFor` を渡す。
+- Interactions タブはフォーカス story の run と step を表示し、Clear で消去する。
+  URL `panel=interactions` で復元し、`window.__scInteractions` に entries と clear を公開する。
+- loader 失敗はセル内のエラー表示、play 失敗は Interactions の error と step に残し、
+  story の描画は維持する。lifecycle を持たない story は従来のレンダリング経路のまま。
+- demo は loader + play の成功、途中で失敗する play、beforeEach → play → afterEach の順序を
+  再現する 3 story。`verify:interactions` と unit 2 スイートを追加した。
+
+検証（2026-12-11・ego lite）: `verify:interactions` 合格（loader の値の描画、play 成功の step、
+step 失敗の error 表示、beforeEach → play → afterEach の順序、Clear、URL 復元、
+console error 0 / 4xx 0）。`verify:*` 22 スイートと unit 76 tests も合格。CSF 行列の期待値は
+44 → 47 に更新した（interactions demo 3 story。Storybook も preview の stories glob に含まれる
+全 CSF を index に載せるためで、製品挙動は変えていない）。KPI は **fail**（静穏開始の
+再測 2 回で VRT 中央値 10,586 / 11,161 ms、DOM 中央値 59.5 / 57.3 fps。開始時 load 3.7〜4.0 / 10
+の quiet 判定でも未達。機能ゲートはすべて pass）。閾値と製品挙動は据え置き。
+証拠は `../GPUStory-verify/phase5/`。
+
 ## 既知の制約
 
 外部要因または上流の挙動によるもので、このリポジトリの実装では解消できないもの。

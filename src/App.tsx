@@ -38,6 +38,7 @@ import { Shortcuts } from './shell/Shortcuts';
 import { PanelDock, type AddonTab } from './shell/PanelDock';
 import { ControlsPanel } from './shell/ControlsPanel';
 import { ActionsPanel } from './shell/ActionsPanel';
+import { InteractionsPanel } from './shell/InteractionsPanel';
 import { useFilmstrip } from './shell/useFilmstrip';
 import { useProgressiveMount } from './shell/useProgressiveMount';
 import { storyStore } from './stories/store';
@@ -63,6 +64,13 @@ import { runtime } from './stories/runtime';
 import { visibleControlKeys } from './stories/controls';
 import { getActionLog, subscribeActions } from './stories/actions';
 import { StoryRuntimeProvider } from './stories/runtimeContext';
+import { StoryLifecycleCell } from './stories/StoryLifecycleCell';
+import {
+  clearInteractions,
+  getInteractionEntries,
+  hasLifecycle,
+  subscribeInteractions,
+} from './stories/lifecycle';
 import { runBench, type BenchResult } from './measure/bench';
 import { runVrt, type VrtResult } from './measure/vrt';
 import {
@@ -169,17 +177,21 @@ const NodeView = memo(function NodeView({
           globals={inst.globals}
           zoom={zoom}
         >
-          <StoryRuntimeProvider
-            value={{
-              storyKey: inst.storyKey,
-              args: inst.args,
-              globals: context.globals ?? inst.globals,
-              parameters: inst.parameters,
-              context,
-            }}
-          >
-            {inst.render(context)}
-          </StoryRuntimeProvider>
+          {hasLifecycle(inst) ? (
+            <StoryLifecycleCell inst={inst} context={context} />
+          ) : (
+            <StoryRuntimeProvider
+              value={{
+                storyKey: inst.storyKey,
+                args: inst.args,
+                globals: context.globals ?? inst.globals,
+                parameters: inst.parameters,
+                context,
+              }}
+            >
+              {inst.render(context)}
+            </StoryRuntimeProvider>
+          )}
         </StoryFrame>
       </div>
     </CanvasNode>
@@ -208,10 +220,13 @@ export function App() {
   const [copied, setCopied] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
-  const [panelTab, setPanelTab] = useState<AddonTab>(() => (params.get('panel') === 'actions' ? 'actions' : 'controls'));
+  const [panelTab, setPanelTab] = useState<AddonTab>(() => {
+    const panel = params.get('panel');
+    return panel === 'actions' || panel === 'interactions' ? panel : 'controls';
+  });
   const [panelOpen, setPanelOpen] = useState(() => {
     const panel = params.get('panel');
-    return panel === 'controls' || panel === 'actions';
+    return panel === 'controls' || panel === 'actions' || panel === 'interactions';
   });
   const [sidebarFocusSeq, setSidebarFocusSeq] = useState(0);
   const sidebarSearchRef = useRef<HTMLInputElement | null>(null);
@@ -315,6 +330,11 @@ export function App() {
   const actionsCount = useMemo(
     () => (panelTarget ? actionLog.filter((entry) => entry.storyKey === panelTarget.storyKey).length : 0),
     [actionLog, panelTarget],
+  );
+  const interactionEntries = useSyncExternalStore(subscribeInteractions, getInteractionEntries, getInteractionEntries);
+  const interactionsCount = useMemo(
+    () => (panelTarget ? interactionEntries.filter((entry) => entry.storyKey === panelTarget.storyKey).length : 0),
+    [interactionEntries, panelTarget],
   );
   const overriddenArgs = useMemo(
     () => new Set(Object.keys(runtimeSnap.args[panelTarget?.storyKey ?? ''] ?? {})),
@@ -1204,6 +1224,14 @@ export function App() {
     };
   }, [panelOpen, panelTab, panelTarget, overriddenArgs, actionsCount, setArgValue, resetArgValue, resetAllArgs]);
 
+  useEffect(() => {
+    const w = window as unknown as Record<string, unknown>;
+    w.__scInteractions = {
+      entries: interactionEntries,
+      clear: clearInteractions,
+    };
+  }, [interactionEntries]);
+
   const addExtraInstances = useCallback((spec: Omit<ExtraInstanceSpec, 'id' | 'createdAt'>): number => {
     const meta = registryRef.current.stories.find((s) => s.id === spec.storyId);
     const variant = meta?.variants.find((v) => v.id === spec.variantId);
@@ -1538,6 +1566,7 @@ export function App() {
           tab={panelTab}
           controlsCount={controlsCount}
           actionsCount={actionsCount}
+          interactionsCount={interactionsCount}
           onSelect={selectAddonTab}
           onToggle={toggleAddonPanel}
         >
@@ -1558,8 +1587,10 @@ export function App() {
                 <p className="text-xs text-muted-foreground">サイドバーで story を選ぶと Controls を表示します。</p>
               </div>
             )
-          ) : (
+          ) : panelTab === 'actions' ? (
             <ActionsPanel storyKey={panelTarget?.storyKey ?? null} />
+          ) : (
+            <InteractionsPanel storyKey={panelTarget?.storyKey ?? null} />
           )}
         </PanelDock>
       </div>

@@ -59,6 +59,10 @@ export function expandVariant(
     ...(meta.decorators ?? []),
     ...(variant.decorators ?? []),
   ];
+  const loaders = [...(preview.loaders ?? []), ...(meta.loaders ?? []), ...(variant.loaders ?? [])];
+  const beforeEach = [...(preview.beforeEach ?? []), ...(meta.beforeEach ?? []), ...(variant.beforeEach ?? [])];
+  const afterEach = [...(preview.afterEach ?? []), ...(meta.afterEach ?? []), ...(variant.afterEach ?? [])];
+  const play = variant.play ?? meta.play ?? preview.play;
   const baseContext: StoryContext = {
     id: indexIdFor(meta.title, variant.id),
     storyId: meta.id,
@@ -95,6 +99,10 @@ export function expandVariant(
     globals,
     parameters,
     decorators,
+    loaders,
+    play,
+    beforeEach,
+    afterEach,
     context: baseContext,
     render: (provided) => {
       const context: StoryContext = {
@@ -104,6 +112,7 @@ export function expandVariant(
         locale: provided.locale,
         instanceId: provided.instanceId,
         mutation: provided.mutation,
+        loaded: provided.loaded ?? {},
         globals: { ...globals, theme: provided.theme, width: provided.width, locale: provided.locale },
       };
       return renderStory(meta, variant, args, context, decorators);

@@ -93,6 +93,9 @@ export interface StoryContext {
   parameters?: StoryParameters;
   viewMode?: 'story' | 'docs';
   loaded?: Record<string, unknown>;
+  /** play の実行対象。Storybook の play context と同じく canvas 内の要素を指す。 */
+  canvasElement?: HTMLElement | null;
+  canvas?: unknown;
 }
 
 export interface StoryMeta<P = any> {
@@ -145,6 +148,10 @@ export interface StoryInstance {
   globals: StoryGlobals;
   parameters: StoryParameters;
   decorators: readonly StoryDecorator[];
+  loaders: readonly StoryLoader[];
+  play?: StoryPlayFunction;
+  beforeEach: readonly StoryLifecycleHook[];
+  afterEach: readonly StoryLifecycleHook[];
   context: StoryContext;
   render: (ctx: StoryContext) => ReactNode;
 }

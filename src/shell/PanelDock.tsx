@@ -1,13 +1,14 @@
-import { ChevronDown, SlidersHorizontal, Zap } from 'lucide-react';
+import { ChevronDown, MousePointerClick, SlidersHorizontal, Zap } from 'lucide-react';
 import type { ReactNode } from 'react';
 
-export type AddonTab = 'controls' | 'actions';
+export type AddonTab = 'controls' | 'actions' | 'interactions';
 
 interface PanelDockProps {
   open: boolean;
   tab: AddonTab;
   controlsCount: number;
   actionsCount: number;
+  interactionsCount: number;
   onSelect: (tab: AddonTab) => void;
   onToggle: () => void;
   children: ReactNode;
@@ -16,10 +17,11 @@ interface PanelDockProps {
 const TABS: readonly { id: AddonTab; label: string; icon: typeof SlidersHorizontal }[] = [
   { id: 'controls', label: 'Controls', icon: SlidersHorizontal },
   { id: 'actions', label: 'Actions', icon: Zap },
+  { id: 'interactions', label: 'Interactions', icon: MousePointerClick },
 ];
 
-export function PanelDock({ open, tab, controlsCount, actionsCount, onSelect, onToggle, children }: PanelDockProps) {
-  const counts: Record<AddonTab, number> = { controls: controlsCount, actions: actionsCount };
+export function PanelDock({ open, tab, controlsCount, actionsCount, interactionsCount, onSelect, onToggle, children }: PanelDockProps) {
+  const counts: Record<AddonTab, number> = { controls: controlsCount, actions: actionsCount, interactions: interactionsCount };
   return (
     <section aria-label="アドオンパネル" className="shrink-0 border-t border-border bg-background" data-testid="panel-dock">
       <div className="flex h-9 items-center gap-1 px-2" role="tablist" aria-label="パネル">
@@ -60,7 +62,7 @@ export function PanelDock({ open, tab, controlsCount, actionsCount, onSelect, on
       {open && (
         <div
           role="tabpanel"
-          aria-label={tab === 'controls' ? 'Controls' : 'Actions'}
+          aria-label={tab === 'controls' ? 'Controls' : tab === 'actions' ? 'Actions' : 'Interactions'}
           data-testid="panel-body"
           className="h-64 overflow-hidden border-t border-border"
         >

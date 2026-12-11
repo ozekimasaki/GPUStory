@@ -65,4 +65,4 @@ export function subscribeProjectAnnotations(listener: () => void): () => void {
   return () => projectListeners.delete(listener);
 }
 
-export { useArgs, useGlobals, useParameter, useStoryContext } from './runtimeContext.tsx';
+export { useArgs, useGlobals, useLoaderData, useParameter, useStoryContext } from './runtimeContext.tsx';

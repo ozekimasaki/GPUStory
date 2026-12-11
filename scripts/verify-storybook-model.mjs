@@ -180,8 +180,8 @@ export async function run(ego) {
     await waitFor(
       async () => {
         const snap = await snapshot(page);
-        // 44 = 既存 40（glass-button / status-badge / locale-banner） + Controls デモ 4。
-        return snap.count === 44 && snap.decorators === 16;
+        // 47 = 既存 40（glass-button / status-badge / locale-banner） + Controls デモ 4 + interactions 3。
+        return snap.count === 47 && snap.decorators === 16;
       },
       { label: 'CSF matrix intact', timeout: 20000 },
     );

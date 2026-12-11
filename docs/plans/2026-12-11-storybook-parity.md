@@ -582,3 +582,53 @@ deep-link.png、controls-verify.json）。
 
 証跡: `../GPUStory-verify/phase4/`（toolbar-initial.png、viewport-rotate.png、background-grid.png、
 measure-outline.png、toolbar-verify.json、gates.log、kpi4-quiet.log）。
+
+### Phase 5（2026-12-11）
+
+実装:
+
+- `src/stories/lifecycle.ts`: セルキー単位の実行ログ（run / phase / status / steps / loaded / error）を
+  `useSyncExternalStore` で購読できる store。`runStep` は step の入れ子深さを保って running →
+  done / error を記録し、play は `runPlayExclusive` で直列化して step の記録先が混ざらないようにした。
+- `src/matrix/expand.ts`: preview / meta / variant の loaders / beforeEach / afterEach を連結し、
+  play は variant → meta → preview の nearest wins で合成する。`loaded` を render context に渡す。
+- `src/stories/StoryLifecycleCell.tsx`: loaders を順に実行して値を積み、beforeEach → render →
+  play → afterEach を 1 セルで実行する。loader 失敗はセル内のエラー表示に、play 失敗は
+  Interactions の error に残し、story の描画は維持する。cleanup で未完了 run を cancelled にする。
+- `src/stories/testApi.ts`（`storybook/test`）: `fn` に加えて `expect`（基本 matcher、
+  asymmetric matcher、spy 呼び出し、Promise）、`step`、`userEvent`、`within` / `screen`、
+  `fireEvent`、`waitFor`、`spyOn` を追加依存なしで実装した。play には `loaded`、`canvasElement`、
+  `canvas`、`userEvent`、`expect`、`fireEvent`、`waitFor` を渡す。
+- `src/shell/InteractionsPanel.tsx` / `PanelDock.tsx`: フォーカス story の run、phase、step、
+  error を表示する Interactions タブと件数、Clear。URL `panel=interactions` で復元する。
+- `src/App.tsx`: `StoryLifecycleCell` を lifecycle を持つ story だけに適用し、既存 story の
+  レンダリング経路と性能は変えない。`window.__scInteractions` に entries と clear を公開。
+- `src/stories/previewApi.ts` / `runtimeContext.tsx`: `useLoaderData` を追加。
+- `src/stories/demo/interactions-demo.stories.tsx`: loader + play + step（成功）、step 途中の
+  失敗、beforeEach / play / afterEach の順序を再現する 3 story。
+- `scripts/verify-interactions.mjs` / `scripts/unit/lifecycle.test.mjs` /
+  `scripts/unit/test-api.test.mjs`、`verify:interactions` を追加。
+- `scripts/verify-csf.mjs` / `scripts/verify-storybook-model.mjs`: CSF 行列の期待値を
+  44 → 47 に更新（interactions demo 3 story）。
+
+検証:
+
+| ゲート | 結果 |
+|---|---|
+| `verify:interactions` | pass（loader の値が DOM に出る、play 成功の step 記録、step 途中の失敗が error と step に残る、beforeEach → play → afterEach の順序、Clear、`panel=interactions` の URL 復元、0 error / 0 4xx） |
+| typecheck / build | pass（bundle 警告のみ） |
+| unit / contract / lint:test | pass（76 tests、30 tools / protocol 2、25 files） |
+| `verify:*` 22 スイート | pass（新規 interactions と、lod / drill / mcp / capabilities / authoring / eval / csf 47 / locale / storybook / nav / controls / toolbar / export / export-ui / dynamic / delete / session / export-stale / view-text / export-static / export-snapshot） |
+| `verify:kpi` | **fail**（静穏開始の 2 回とも未達。1 回目 VRT 中央値 10,586 ms / DOM 中央値 59.5 fps、2 回目 VRT 11,161 ms / DOM 57.3 fps。開始時 load 3.98/10・3.73/10 で `quiet` 判定。実行中は WindowServer 約 40%、Qoder、ego renderer が併走していた。機能ゲート（filmstrip 11 frames / heap +14 MB、baseline HTTP、HMR 同一 boot）はすべて pass。閾値・テスト・製品挙動は変更していない） |
+
+テスト是正の根拠（製品側の挙動は緩めていない）:
+
+- `verify:csf` / `verify:storybook-model` の 44 → 47 は、interactions 検証用に追加した CSF 1 ファイル
+  （3 variant）が `tags=csf` の行列に入るため。Storybook も stories glob に含まれる全 CSF
+  ファイルを index に載せるので、固定総数だけを実データへ合わせた。内訳
+  （glass-button 16 / status-badge 16 / locale-banner 8 / demo 4 / interactions 3）と
+  decorator 16 は厳密に検査しており、総数を緩めたわけではない。他スイートの期待値・操作は
+  変えていない。
+
+証跡: `../GPUStory-verify/phase5/`（interactions-loaded.png、interactions-error.png、
+interactions-verify.json、gates.log、kpi5.log）。

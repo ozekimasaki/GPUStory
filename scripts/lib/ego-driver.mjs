@@ -45,11 +45,12 @@ export function hostInfo() {
 export async function openSpace(ego, name = 'storycanvas verify') {
   const spaces = await ego.listTaskSpaces();
   const entry = spaces.find((s) => s.name === name);
-  let task;
+  let task = null;
   if (!entry) task = await ego.taskSpace(name);
-  else if (entry.ownership === 'agent') task = await ego.taskSpace(entry.id);
+  // 中断した実行の残骸 (agent 所有だが id がもう存在しない) は復旧できないため作り直す。
+  else if (entry.ownership === 'agent') task = await ego.taskSpace(entry.id).catch(() => null);
   // ユーザー所有の同名スペースは奪わず、別名で作る。
-  else task = await ego.taskSpace(`${name} ${new Date().toISOString().slice(11, 19)}`);
+  if (!task) task = await ego.taskSpace(`${name} ${new Date().toISOString().slice(11, 19)}`);
   const pages = await task.pages();
   const page = pages[0] ?? (await task.adopt((await task.tabs())[0].page));
   // 背景タブ扱いだと dev-server との mark 同期などが遅れるため前面化する。
