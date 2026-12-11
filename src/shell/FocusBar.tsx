@@ -16,7 +16,7 @@ interface FocusBarProps {
 }
 
 const button =
-  'flex h-7 items-center gap-1 rounded-md border px-2 text-[11px] font-medium text-[light-dark(#52525b,#a1a1aa)] hover:bg-[light-dark(#f4f4f5,#27272a)] disabled:opacity-40';
+  'flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium text-[light-dark(#52525b,#a1a1aa)] hover:bg-[light-dark(#f4f4f5,#27272a)] disabled:opacity-40';
 
 export function FocusBar({
   title,
@@ -35,7 +35,7 @@ export function FocusBar({
   return (
     <div
       data-testid="focus-bar"
-      className="flex h-10 shrink-0 items-center gap-2 border-b px-3"
+      className="flex h-11 shrink-0 items-center gap-2 border-b px-3"
       style={{
         background: 'light-dark(#ffffff,#111113)',
         borderColor: 'light-dark(#e4e4e7,#27272a)',
@@ -46,13 +46,13 @@ export function FocusBar({
           <span data-testid="focus-title" className="min-w-0 truncate text-xs font-semibold">
             {title}
           </span>
-          <span className="text-[light-dark(#a1a1aa,#71717a)]" aria-hidden>
+          <span className="text-[light-dark(#71717a,#a1a1aa)]" aria-hidden>
             /
           </span>
           <span data-testid="focus-name" className="min-w-0 truncate text-xs text-[light-dark(#52525b,#a1a1aa)]">
             {name}
           </span>
-          <span className="shrink-0 text-[10px] tabular-nums text-[light-dark(#a1a1aa,#71717a)]">
+          <span className="shrink-0 text-[11px] tabular-nums text-[light-dark(#71717a,#a1a1aa)]">
             {position} / {total}
           </span>
         </div>
@@ -65,7 +65,7 @@ export function FocusBar({
           aria-label="前の story"
           title="前の story (k)"
           data-testid="focus-prev"
-          className={button}
+          className={`${button} w-9 justify-center px-0`}
           style={{ borderColor: 'light-dark(#e4e4e7,#27272a)' }}
         >
           <ChevronLeft size={13} aria-hidden />
@@ -77,7 +77,7 @@ export function FocusBar({
           aria-label="次の story"
           title="次の story (j)"
           data-testid="focus-next"
-          className={button}
+          className={`${button} w-9 justify-center px-0`}
           style={{ borderColor: 'light-dark(#e4e4e7,#27272a)' }}
         >
           <ChevronRight size={13} aria-hidden />
@@ -91,7 +91,7 @@ export function FocusBar({
           style={{ borderColor: 'light-dark(#e4e4e7,#27272a)' }}
         >
           {copied ? <Check size={13} aria-hidden /> : <Link2 size={13} aria-hidden />}
-          {copied ? 'コピー済み' : 'リンク'}
+          <span className="max-sm:sr-only">{copied ? 'コピー済み' : 'リンク'}</span>
         </button>
         <button
           type="button"
@@ -101,7 +101,7 @@ export function FocusBar({
           style={{ borderColor: 'light-dark(#e4e4e7,#27272a)' }}
         >
           <RotateCw size={13} aria-hidden />
-          再マウント
+          <span className="max-sm:sr-only">再マウント</span>
         </button>
         <button
           type="button"
@@ -109,7 +109,7 @@ export function FocusBar({
           aria-label="フォーカスを解除"
           title="フォーカスを解除 (Esc)"
           data-testid="focus-close"
-          className={button}
+          className={`${button} w-9 justify-center px-0`}
           style={{ borderColor: 'light-dark(#e4e4e7,#27272a)' }}
         >
           <X size={13} aria-hidden />

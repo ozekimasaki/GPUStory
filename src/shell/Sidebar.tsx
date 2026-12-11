@@ -30,7 +30,7 @@ interface SidebarProps {
 }
 
 const buttonBase =
-  'flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-xs text-[light-dark(#3f3f46,#d4d4d8)] hover:bg-[light-dark(#f4f4f5,#27272a)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[light-dark(#a1a1aa,#52525b)]';
+  'flex min-h-8 w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs text-[light-dark(#3f3f46,#d4d4d8)] hover:bg-[light-dark(#f4f4f5,#27272a)]';
 
 function isFocused(entry: StoryIndexEntry, focus: SidebarProps['focus']): boolean {
   return !!focus && focus.storyId === entry.storyId && focus.variantId === entry.variantId;
@@ -94,7 +94,7 @@ function Group({
       >
         {open ? <ChevronDown size={12} aria-hidden /> : <ChevronRight size={12} aria-hidden />}
         <span className="min-w-0 flex-1 truncate">{group.label}</span>
-        <span className="text-[10px] tabular-nums text-[light-dark(#a1a1aa,#71717a)]">{count}</span>
+        <span className="text-[11px] tabular-nums text-[light-dark(#71717a,#a1a1aa)]">{count}</span>
       </button>
       {open && (
         <div>
@@ -157,15 +157,15 @@ export function Sidebar({
     <aside
       data-testid="sidebar"
       aria-label="ストーリー一覧"
-      className="fixed bottom-8 left-0 top-12 z-10 flex w-[260px] flex-col border-r bg-[light-dark(#ffffff,#111113)]"
+      className="sc-sidebar fixed bottom-8 left-0 top-14 z-30 flex w-[260px] flex-col border-r bg-[light-dark(#ffffff,#111113)]"
       style={{ borderColor: 'light-dark(#e4e4e7,#27272a)' }}
     >
-      <div className="flex items-center gap-1 border-b px-2 py-2" style={{ borderColor: 'light-dark(#e4e4e7,#27272a)' }}>
+      <div className="flex items-center gap-2 border-b px-2 py-2" style={{ borderColor: 'light-dark(#e4e4e7,#27272a)' }}>
         <div className="relative min-w-0 flex-1">
           <Search
-            size={13}
+            size={14}
             aria-hidden
-            className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-[light-dark(#71717a,#a1a1aa)]"
+            className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[light-dark(#71717a,#a1a1aa)]"
           />
           <input
             ref={searchRef}
@@ -182,7 +182,7 @@ export function Sidebar({
             placeholder="Find stories"
             aria-label="ストーリーを検索"
             data-testid="sidebar-search"
-            className="h-7 w-full rounded-md border bg-transparent pl-7 pr-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-[light-dark(#a1a1aa,#52525b)]"
+            className="h-9 w-full rounded-md border bg-transparent pl-8 pr-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-[light-dark(#a1a1aa,#52525b)]"
             style={{ borderColor: 'light-dark(#e4e4e7,#27272a)' }}
           />
         </div>
@@ -192,19 +192,19 @@ export function Sidebar({
           aria-label="一覧を閉じる"
           title="一覧を閉じる"
           data-testid="sidebar-close"
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[light-dark(#71717a,#a1a1aa)] hover:bg-[light-dark(#f4f4f5,#27272a)]"
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-[light-dark(#71717a,#a1a1aa)] hover:bg-[light-dark(#f4f4f5,#27272a)]"
         >
           <X size={14} aria-hidden />
         </button>
       </div>
 
-      <div className="flex gap-1 border-b px-2 py-1.5" style={{ borderColor: 'light-dark(#e4e4e7,#27272a)' }}>
+      <div className="flex gap-2 border-b px-2 py-2" style={{ borderColor: 'light-dark(#e4e4e7,#27272a)' }}>
         <select
           aria-label="タグで絞り込む"
           data-testid="sidebar-tag"
           value={tag ?? ''}
           onChange={(e) => onTag(e.target.value || null)}
-          className="h-6 min-w-0 flex-1 rounded border bg-transparent px-1 text-[11px] outline-none"
+          className="h-8 min-w-0 flex-1 rounded border bg-transparent px-1 text-[11px] outline-none"
           style={{ borderColor: 'light-dark(#e4e4e7,#27272a)' }}
         >
           <option value="">All tags</option>
@@ -219,7 +219,7 @@ export function Sidebar({
           data-testid="sidebar-sort"
           value={sort}
           onChange={(e) => onSort(e.target.value === 'defined' ? 'defined' : 'alpha')}
-          className="h-6 w-24 shrink-0 rounded border bg-transparent px-1 text-[11px] outline-none"
+          className="h-8 w-24 shrink-0 rounded border bg-transparent px-1 text-[11px] outline-none"
           style={{ borderColor: 'light-dark(#e4e4e7,#27272a)' }}
         >
           <option value="alpha">A–Z</option>
@@ -230,7 +230,7 @@ export function Sidebar({
       <div className="min-h-0 flex-1 overflow-y-auto px-1.5 py-1.5">
         {!searching && refEntries.length > 0 && (
           <section data-testid="sidebar-refs" className="mb-2">
-            <div className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wide text-[light-dark(#a1a1aa,#71717a)]">
+            <div className="flex min-h-8 items-center px-2 text-[11px] font-semibold tracking-wide text-[light-dark(#71717a,#a1a1aa)]">
               Refs
             </div>
             {refEntries.map((entry) => (
@@ -254,13 +254,13 @@ export function Sidebar({
         )}
         {!searching && recentEntries.length > 0 && (
           <section data-testid="sidebar-recent" className="mb-2">
-            <div className="flex items-center gap-1 px-2 pb-1 text-[10px] font-semibold uppercase tracking-wide text-[light-dark(#a1a1aa,#71717a)]">
-              <Clock3 size={11} aria-hidden />
+            <div className="flex min-h-8 items-center gap-2 px-2 text-[11px] font-semibold tracking-wide text-[light-dark(#71717a,#a1a1aa)]">
+              <Clock3 size={12} aria-hidden />
               <span className="flex-1">最近見たもの</span>
               <button
                 type="button"
                 onClick={onClearRecent}
-                className="rounded px-1 text-[10px] font-normal normal-case hover:bg-[light-dark(#f4f4f5,#27272a)]"
+                className="flex h-8 items-center rounded px-2 text-[11px] font-normal hover:bg-[light-dark(#f4f4f5,#27272a)]"
               >
                 クリア
               </button>
@@ -292,7 +292,7 @@ export function Sidebar({
       </div>
 
       <div
-        className="border-t px-3 py-1.5 text-[10px] tabular-nums text-[light-dark(#71717a,#a1a1aa)]"
+        className="border-t px-3 py-2 text-[11px] tabular-nums text-[light-dark(#71717a,#a1a1aa)]"
         style={{ borderColor: 'light-dark(#e4e4e7,#27272a)' }}
         data-testid="sidebar-count"
       >
