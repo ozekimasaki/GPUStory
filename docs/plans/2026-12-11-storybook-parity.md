@@ -682,3 +682,50 @@ interactions-verify.json、gates.log、kpi5.log）。
 
 証跡: `../GPUStory-verify/phase6/`（docs-verify.json、autodocs.png、mdx.png、gates.log、
 kpi6b.log、kpi6b-run1.json）。
+
+### Phase 7（2026-12-11）
+
+実装:
+
+- `src/stories/addonStore.ts`: manager-api 相当の addon レジストリを `previewApi.ts` から分離した。
+  `addons.register` のコールバックに `add` / `getChannel` / `addDecorator` / `addParameters` を渡し、
+  `types`、`getElements(type)`、`experimental_getRegisteredAddons` を持つ。登録・パラメータ・
+  decorator の変化は revision を進めて `useSyncExternalStore` で購読できる。
+- `src/stories/addons.ts`: 登録済み addon から panel / tool / decorator / parameters /
+  annotationTransforms を 1 つのスナップショットへ畳む。panel の tab id は `addon:<id>`。
+  Storybook の preset（`addons[].id` / `panel` / `parameters`）も addon 定義へ変換し、
+  解決できない npm パッケージ名は `skipped` に残す。
+- `src/stories/addonHooks.ts`: `useAddonState`（Storybook と同じ key で保持し、panel を閉じても
+  残る）、`useChannel`、`useStorybookState`。`setManagerState` / `setManagerActions` で panel へ
+  storyId / viewMode / panel / path と selectStory を配る。
+- `src/App.tsx`: preview annotations に addon の decorator / parameters を重ね、panel dock に
+  addon パネルのタブを足す。toolbar に tool を描画し、`panel=addon:<id>` を URL から復元する。
+  `window.__scAddons` に revision / registered / panels / tools / parameters / decorators /
+  skipped / emit / channel / addons を公開。
+- `src/addons/highlight.ts`: addon-highlight と同じ `storybook/highlight/add|remove|reset` を
+  購読して `.storybook-highlight` を付ける。`src/addons/demo.tsx` は panel / tool / decorator /
+  parameters を持つ demo addon と、preset 変換の demo。
+- `src/shell/PanelDock.tsx`: addon タブを既存 3 タブと同じ列に並べる。
+- `scripts/verify-addons.mjs` / `scripts/unit/addons.test.mjs`、`verify:addons` を追加。
+
+検証:
+
+| ゲート | 結果 |
+|---|---|
+| `verify:addons` | pass（demo/addon と storybook/highlight の登録、panel 2 種と tool、parameters / preset の合成、decorator、preset の npm 名 skipped、panel=addon の URL、useAddonState の 2 が collapse / reopen 後も保持、preset panel 本体、highlight の show / channel add / remove / reset、0 error / 0 4xx） |
+| typecheck / build | pass（bundle 警告のみ） |
+| unit / contract / lint:test | pass（90 tests、30 tools / protocol 2、27 files） |
+| `verify:*` 24 スイート | pass（新規 addons と lod / drill / mcp / capabilities / authoring / eval / csf 47 / locale 16 / storybook / nav / controls / toolbar / interactions / docs / export / export-ui / dynamic / delete / session / export-stale / view-text / export-static / export-snapshot） |
+| `verify:kpi` | **fail**。VRT 中央値 11,696 ms（標本 13,696 / 10,817 / 13,574 / 10,870 / 11,696 ms、< 10,000 未達）、DOM 中央値 55.9 fps（56.3 / 40.1 / 55.9、>= 60 未達）。開始時 load 4.9/10・終了時 6.02/10（quiet 判定）。機能ゲート（filmstrip 11 frames / heap 179 → 109 MB、baseline HTTP の post / list / get / delete、HMR 同一 boot 1,309 ms）はすべて pass。idle CPU 68%（glisse の既知制約）。閾値・テスト・製品挙動は変更していない。静穏化後の再測（kpi7d）で、先行した kpi7c の filmstrip heap +35 MB は GC 前の標本ゆらぎだった（同 run の heapAfter 51 MB） |
+
+テスト是正の根拠（製品側の挙動は緩めていない）:
+
+- highlight の channel 検証は `.sc-frame:first-of-type` を `.sc-frame` に直した。frame は
+  セル内の最初の div ではないため `:first-of-type` が 0 件になり、add が成立しなかった。
+  channel が届くことと class が付くことは同じセレクタで show / remove / reset と対称に検査しており、
+  検査を緩めていない。
+- panel の story hook 期待値 `csf/glass-button` → `csf/csf-glass-button` は、CSF の story id が
+  `csf/<slug(title)>` で title が `CSF/Glass Button` のため。製品の id 方式は変えていない。
+
+証跡: `../GPUStory-verify/phase7/`（addon-panel.png、highlight.png、addons-verify.json、gates.log、
+kpi7.log）。

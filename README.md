@@ -1372,6 +1372,31 @@ Source / docgen、MDX の 6 見出しと Canvas + Stories、Source の一致、C
 含める）。製品の絞り込み・件数・並びは変えていない。
 証拠は `../GPUStory-verify/phase6/`。
 
+## Storybook v8 パリティ（Phase 7: addon API）
+
+Phase 7 は Storybook の addon API と highlight 連携を実装する。
+
+- manager-api 相当の `addons.register` / `add` / `getChannel` / `addDecorator` /
+  `addParameters` と `types`、`getElements`、`experimental_getRegisteredAddons` を追加した。
+  登録の変化は revision を進め、`useSyncExternalStore` で App の preview と panel に反映する。
+- panel / tool / decorator / parameters / annotation transform を 1 つのスナップショットへ畳み、
+  panel タブは既存の Controls / Actions / Interactions と同じ列に `addon:` URL で並べる。
+  preset（`addons[].id` / `panel` / `parameters`）も addon へ変換し、解決できない npm 名は
+  skipped として残す。
+- `useAddonState` は Storybook と同じ key で panel を閉じても値を保持し、`useChannel` /
+  `useStorybookState` / `setManagerActions` の selectStory を提供する。
+- addon-highlight と同じ `storybook/highlight/add|remove|reset` を購読して
+  `.storybook-highlight` を付ける。demo addon の panel / tool / decorator / parameters と、
+  preset 変換を検証する panel を同梱した。
+- `window.__scAddons` に registered / panels / tools / parameters / decorators / skipped / emit を
+  公開し、`verify:addons` と unit 4 tests を追加した。
+
+検証（2026-12-11・ego lite）: `verify:addons` 合格（登録 2 種、panel 2 種と tool、parameters /
+preset の合成、decorator、npm 名の skipped、`panel=addon:` の URL、useAddonState の保持、
+highlight の show / channel add / remove / reset、console error 0 / 4xx 0）。`verify:*`
+24 スイートと unit 90 tests も合格。KPI は **fail**（VRT 中央値 11,696 ms、DOM 中央値 55.9 fps、機能ゲートは pass）。
+証拠は `../GPUStory-verify/phase7/`。
+
 ## 既知の制約
 
 外部要因または上流の挙動によるもので、このリポジトリの実装では解消できないもの。

@@ -50,7 +50,9 @@ import { filterInstances } from './matrix/filter';
 import type { StoryContext, StoryInstance, Theme } from './stories/types';
 import { previewAnnotations } from './stories/previewConfig';
 import { mergePreviewAnnotations } from './stories/previewAnnotations';
-import { getProjectAnnotations, subscribeProjectAnnotations } from './stories/previewApi';
+import { getProjectAnnotations, subscribeProjectAnnotations, subscribeAddons, getAddonRevision, addons as registeredAddons } from './stories/previewApi';
+import { addonPreviewAnnotations, getAddonSnapshot, isAddonTabId } from './stories/addons';
+import { setManagerActions, setManagerState } from './stories/addonHooks';
 import { buildStoryIndex, findIndexEntry, type StoryIndexEntry } from './stories/storyIndex';
 import { autodocsEntries, docsPath, isDocsEntry, mergeDocsEntries, mdxDocsEntries, type DocsEntry } from './docs/registry';
 import { mdxDocFiles } from './docs/mdx';
@@ -89,6 +91,7 @@ import { startHmrMonitor } from './measure/hmr';
 import { startAgentBridge, type AgentBridge } from './agent/bridge';
 import { heapMB } from './measure/memory';
 import './plugins';
+import './addons';
 import { listPlugins, plugins as pluginStore } from './plugins';
 import type { PluginActions, PluginContext } from './plugins/types';
 import { expandExtra, loadExtraSpecs, newSpecId, saveExtraSpecs, type ExtraInstanceSpec } from './ai/extra';
@@ -213,7 +216,13 @@ export function App() {
     getProjectAnnotations,
     getProjectAnnotations,
   );
-  const preview = useMemo(() => mergePreviewAnnotations(previewAnnotations, projectAnnotations), [projectAnnotations]);
+  const addonRevision = useSyncExternalStore(subscribeAddons, getAddonRevision, getAddonRevision);
+  const addonSnapshot = useMemo(() => getAddonSnapshot(), [addonRevision]);
+  const preview = useMemo(() => {
+    const base = mergePreviewAnnotations(previewAnnotations, projectAnnotations);
+    const withAddons = mergePreviewAnnotations(addonPreviewAnnotations(addonSnapshot), base);
+    return addonSnapshot.annotationTransforms.reduce((annotations, transform) => transform(annotations), withAddons);
+  }, [projectAnnotations, addonSnapshot]);
   const runtimeSnap = useSyncExternalStore(runtime.subscribe, runtime.getSnapshot, runtime.getSnapshot);
   const storyIndex = useMemo(() => buildStoryIndex(registry.stories), [registry]);
   const allIndex = useMemo<(StoryIndexEntry | DocsEntry)[]>(
@@ -233,11 +242,13 @@ export function App() {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [panelTab, setPanelTab] = useState<AddonTab>(() => {
     const panel = params.get('panel');
-    return panel === 'actions' || panel === 'interactions' ? panel : 'controls';
+    if (panel === 'actions' || panel === 'interactions' || panel === 'controls') return panel;
+    if (panel && isAddonTabId(panel)) return panel;
+    return 'controls';
   });
   const [panelOpen, setPanelOpen] = useState(() => {
     const panel = params.get('panel');
-    return panel === 'controls' || panel === 'actions' || panel === 'interactions';
+    return panel === 'controls' || panel === 'actions' || panel === 'interactions' || (!!panel && isAddonTabId(panel));
   });
   const [sidebarFocusSeq, setSidebarFocusSeq] = useState(0);
   const sidebarSearchRef = useRef<HTMLInputElement | null>(null);
@@ -352,6 +363,46 @@ export function App() {
     () => new Set(Object.keys(runtimeSnap.args[panelTarget?.storyKey ?? ''] ?? {})),
     [runtimeSnap, panelTarget],
   );
+  const addonPanelTabs = useMemo(
+    () => addonSnapshot.panels.map((panel) => ({ id: panel.tabId as AddonTab, label: panel.title })),
+    [addonSnapshot],
+  );
+  useEffect(() => {
+    setManagerState({
+      storyId: focusEntry?.id ?? null,
+      viewMode: isDocsFocus ? 'docs' : 'story',
+      path: focusEntry ? pathForEntry(focusEntry) : null,
+      panel: panelTab,
+      panelOpen,
+    });
+  }, [focusEntry, isDocsFocus, panelTab, panelOpen]);
+  useEffect(
+    () =>
+      setManagerActions({
+        selectStory: (id) => {
+          const entry = allIndex.find((candidate) => candidate.id === id);
+          if (!entry) return false;
+          setFocus({ storyId: entry.storyId, variantId: entry.variantId });
+          return true;
+        },
+      }),
+    [allIndex],
+  );
+  useEffect(() => {
+    const w = window as unknown as Record<string, unknown>;
+    w.__scAddons = {
+      revision: addonSnapshot.revision,
+      registered: addonSnapshot.registered,
+      panels: addonSnapshot.panels.map(({ id, tabId, title }) => ({ id, tabId, title })),
+      tools: addonSnapshot.tools.map(({ id, title }) => ({ id, title })),
+      parameters: addonSnapshot.parameters,
+      decorators: addonSnapshot.decorators.length,
+      skipped: addonSnapshot.skipped,
+      emit: (event: string, ...args: unknown[]) => registeredAddons.getChannel().emit(event, ...args),
+      channel: registeredAddons.getChannel(),
+      addons: registeredAddons,
+    };
+  }, [addonSnapshot]);
   useEffect(() => {
     if (!focus) return;
     const key = `${focus.storyId}/${focus.variantId}`;
@@ -1481,19 +1532,24 @@ export function App() {
         sidebarOpen={navOpen}
         onToggleSidebar={() => setNavOpen((open) => !open)}
         extra={
-          <ToolbarMenus
-            globalTypes={preview.globalTypes ?? {}}
-            globals={runtimeSnap.globals}
-            initialGlobals={preview.initialGlobals}
-            parameters={preview.parameters}
-            onGlobals={runtime.setGlobals}
-            uiTheme={uiTheme}
-            onUiTheme={setUiTheme}
-            zoom={zoom}
-            onZoom={setZoom}
-            fullscreen={fullscreen}
-            onFullscreen={toggleFullscreen}
-          />
+          <>
+            {addonSnapshot.tools.map((tool) => (
+              <Fragment key={tool.id}>{tool.render({ active: false })}</Fragment>
+            ))}
+            <ToolbarMenus
+              globalTypes={preview.globalTypes ?? {}}
+              globals={runtimeSnap.globals}
+              initialGlobals={preview.initialGlobals}
+              parameters={preview.parameters}
+              onGlobals={runtime.setGlobals}
+              uiTheme={uiTheme}
+              onUiTheme={setUiTheme}
+              zoom={zoom}
+              onZoom={setZoom}
+              fullscreen={fullscreen}
+              onFullscreen={toggleFullscreen}
+            />
+          </>
         }
       />
       {navOpen && (
@@ -1591,6 +1647,7 @@ export function App() {
           controlsCount={controlsCount}
           actionsCount={actionsCount}
           interactionsCount={interactionsCount}
+          addonTabs={addonPanelTabs}
           onSelect={selectAddonTab}
           onToggle={toggleAddonPanel}
         >
@@ -1613,6 +1670,23 @@ export function App() {
             )
           ) : panelTab === 'actions' ? (
             <ActionsPanel storyKey={panelTarget?.storyKey ?? null} />
+          ) : isAddonTabId(panelTab) ? (
+            (() => {
+              const panel = addonSnapshot.panels.find((candidate) => candidate.tabId === panelTab);
+              if (!panel) {
+                return (
+                  <div className="flex h-full items-center justify-center p-4">
+                    <p className="text-xs text-muted-foreground">addon パネルはまだ登録されていません。</p>
+                  </div>
+                );
+              }
+              return panel.render({
+                active: panelOpen,
+                key: panel.id,
+                storyId: panelTarget?.storyId ?? null,
+                viewMode: isDocsFocus ? 'docs' : 'story',
+              });
+            })()
           ) : (
             <InteractionsPanel storyKey={panelTarget?.storyKey ?? null} />
           )}
