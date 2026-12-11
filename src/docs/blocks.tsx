@@ -156,6 +156,9 @@ function StoryCanvas({
         backdrop={meta.backdrop}
         globals={inst.globals}
         zoom={1}
+        storyId={inst.storyId}
+        variantId={inst.variantId}
+        storyKey={inst.storyKey}
       >
         {hasLifecycle(inst) ? (
           <StoryLifecycleCell inst={inst} context={inst.context} />

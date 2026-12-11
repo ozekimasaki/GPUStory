@@ -10,6 +10,7 @@ export interface AddonPanelRenderProps {
   key: string;
   storyId: string | null;
   viewMode: 'story' | 'docs';
+  parameters?: StoryParameters;
 }
 
 export interface AddonPanelEntry {

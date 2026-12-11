@@ -46,6 +46,7 @@
     "verify:interactions": "node scripts/run-ego.mjs scripts/verify-interactions.mjs",
     "verify:docs": "node scripts/run-ego.mjs scripts/verify-docs.mjs",
     "verify:addons": "node scripts/run-ego.mjs scripts/verify-addons.mjs",
+    "verify:a11y": "node scripts/run-ego.mjs scripts/verify-a11y.mjs",
     "verify:export": "node scripts/verify-export.mjs",
     "verify:export-ui": "node scripts/run-ego.mjs scripts/verify-export-ui.mjs",
     "verify:dynamic": "node scripts/run-ego.mjs scripts/verify-dynamic.mjs",

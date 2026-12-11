@@ -729,3 +729,52 @@ kpi6b.log、kpi6b-run1.json）。
 
 証跡: `../GPUStory-verify/phase7/`（addon-panel.png、highlight.png、addons-verify.json、gates.log、
 kpi7.log）。
+### Phase 8（2026-12-11）
+
+実装:
+
+- `src/a11y/axe.ts`: axe-core を動的 import し、`document` があるブラウザでだけ実行する。
+  `A11yReport`（engine / tests / passes / incomplete / violations / nodes）へ写し、
+  `parameters.a11y` の `disable` / `manual` / `config` を解釈する。
+- `src/a11y/runner.ts`: 対象 story のセル（`.sc-frame[data-story-id]` と `.sc-frame-content`）だけを
+  axe に渡す。story ごとに disable / manual / 対象なしの状態を分けて記録する。GPU モードでは
+  描画用 DOM が `content-visibility: hidden` になり axe が未描画として無視するため、可視の
+  frame が無い場合は「違反 0」ではなくモードの制約を明示するエラーにする（`?mode=dom` を案内）。
+- `src/a11y/store.ts`: story 単位の status（idle / running / done / error / disabled / manual）と
+  report を `useSyncExternalStore` で購読できる。
+- `src/addons/a11y.tsx`: Accessibility パネルを addon として登録する。Run / Clear、違反一覧、
+  ノードを押すと highlight addon の `storybook/highlight/add` を発火して対象を強調する。
+  `window.__scA11y` に run / state / clear を公開する。
+- `src/stories/demo/a11y.story.tsx`: 違反あり（img alt 欠落、空 button、label なし input、
+  低コントラスト）、クリーン、`parameters.a11y.disable`、`parameters.a11y.manual` の 4 variant。
+  CSF 行列の期待値に影響しないよう native story とし、`csf` tag は付けない。
+- `src/shell/StoryFrame.tsx` に `data-story-id` / `data-variant-id` / `data-story-key` を足し、
+  App と docs blocks の呼び出しから渡す。`scripts/verify-a11y.mjs` と unit 1 suite を追加。
+
+検証:
+
+| ゲート | 結果 |
+|---|---|
+| `verify:a11y` | pass（DOM モードで違反 story の image-alt と button-name / label、違反ノードの highlight、クリーン story の 0 件と empty、disable / manual の表示、GPU モードでの制約エラー、console error 0 / 4xx 0） |
+| typecheck / build | pass（bundle 警告のみ。axe-core は動的 import の別チャンク 678 kB / gzip 194 kB） |
+| unit / contract / lint:test | pass（92 tests、30 tools / protocol 2、28 files） |
+| `verify:*` 25 スイート | pass（全スイート EXIT 0: lod / drill / mcp / capabilities / authoring / eval / csf / locale / storybook / nav / controls / toolbar / interactions / docs / addons / a11y / export / export-ui / dynamic / delete / session / export-stale / view-text / export-static / export-snapshot。gates.log） |
+| `verify:kpi` | **fail**。VRT 中央値 11,308 ms（標本 13,959 / 11,457 / 11,308 / 10,975 / 10,159 ms、< 10,000 未達）、DOM 中央値 57.6 fps（57.6 / 58.3 / 52.0、>= 60 未達）。開始時 load 4.58/10・終了時 5.58/10（quiet 判定、contended false）。機能ゲート（filmstrip 12 frames / heap +3 MB、baseline HTTP の post / list / get / delete、HMR 同一 boot 1,227 ms）はすべて pass。idle CPU 95.4%。閾値・テスト・製品挙動は変更していない。Phase 6 / 7（10,997 / 11,696 ms、59.8 / 55.9 fps）と同じく M5 既定環境の連続実行では未達（既知の制約） |
+
+テスト是正の根拠（製品側の挙動は緩めていない）:
+
+- `verify:a11y` の対象を `?mode=dom` にしたのは、axe が「描画されている DOM」を検査する仕様で、
+  `content-visibility: hidden` の subtree は未描画として対象外になるため。GPU モードは
+  canvas で描画し、DOM を hidden に保つ（Storybook の a11y も iframe の描画 DOM を対象にする）。
+  同時に製品側は、hidden な frame を検査して「違反 0」と偽表示しないよう可視チェックを追加した。
+  検査対象を広げる変更ではなく、誤った合格表示を防ぐ修正。
+- `__scNav.select` は setter で戻り値が無いため、戻り値の真偽ではなく「呼べたこと」と
+  「variant とパネルが切り替わったこと（waitFor）」で検証するよう直した。表示の検証は緩めていない。
+- 違反の検査は axe の rule id（`image-alt`、`button-name` または `label`）で行い、
+  違反件数やノード数を固定値にしていない。axe のバージョンで増減し得る pass / incomplete は
+  判定に使わず、レポートへ証拠として残すだけにした。
+- クリーン story の 0 件は、対象セルを story id で絞ったうえでの判定。他 variant の違反を
+  除外するために対象を広げていない。
+
+証跡: `../GPUStory-verify/phase8/`（a11y-violations.png、a11y-clean.png、a11y-verify.json、
+gates.log、kpi8.log）。

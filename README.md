@@ -1397,6 +1397,26 @@ highlight の show / channel add / remove / reset、console error 0 / 4xx 0）�
 24 スイートと unit 90 tests も合格。KPI は **fail**（VRT 中央値 11,696 ms、DOM 中央値 55.9 fps、機能ゲートは pass）。
 証拠は `../GPUStory-verify/phase7/`。
 
+## Storybook v8 パリティ（Phase 8: Accessibility）
+
+Phase 8 は axe-core による Accessibility パネルを addon として実装する。
+
+- `parameters.a11y` の `disable` / `manual` / `config` を解釈し、story 単位で axe を実行する。
+  report は engine / tests / passes / incomplete / violations（rule id / impact / help /
+  helpUrl / node target と html）として保持し、`useSyncExternalStore` でパネルへ反映する。
+- Accessibility タブは Run / Clear と違反一覧を持ち、違反ノードを押すと highlight addon の
+  `storybook/highlight/add` で対象を強調する。`window.__scA11y` に run / state / clear を公開。
+- axe は動的 import で別チャンクに分離し、ブラウザでのみ実行する。GPU モードは canvas 描画の
+  ため DOM を `content-visibility: hidden` で保ち、axe の対象にならない。この場合は
+  「違反 0」と誤表示せず、`?mode=dom` を案内するエラーを出す（DOM モードが axe の対象）。
+- demo story（`demo/a11y`）は違反あり / クリーン / disable / manual の 4 variant を持つ。
+
+検証（2026-12-11・ego lite）: `verify:a11y` 合格（DOM モードで image-alt と button-name /
+label、違反ノードの highlight、クリーン 0 件、disable / manual、GPU モードの制約エラー、
+console error 0 / 4xx 0）。unit 92 tests / lint 28 files、`verify:*` 25 スイートも合格。
+KPI は **fail**（VRT 中央値 11,308 ms、DOM 中央値 57.6 fps、機能ゲートは pass）。
+証拠は `../GPUStory-verify/phase8/`。
+
 ## 既知の制約
 
 外部要因または上流の挙動によるもので、このリポジトリの実装では解消できないもの。

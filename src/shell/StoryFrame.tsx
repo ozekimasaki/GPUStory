@@ -10,6 +10,9 @@ interface StoryFrameProps {
   backdrop?: Backdrop;
   globals?: StoryGlobals;
   zoom?: number;
+  storyId?: string;
+  variantId?: string;
+  storyKey?: string;
   children: ReactNode;
 }
 
@@ -34,6 +37,9 @@ export function StoryFrame({
   backdrop = 'gradient',
   globals = {},
   zoom = 1,
+  storyId,
+  variantId,
+  storyKey,
   children,
 }: StoryFrameProps) {
   const viewport = readViewport(globals);
@@ -53,6 +59,9 @@ export function StoryFrame({
       data-measure={measure ? '1' : undefined}
       data-outline={outline ? '1' : undefined}
       data-zoom={zoom}
+      data-story-id={storyId}
+      data-variant-id={variantId}
+      data-story-key={storyKey}
     >
       <div className="sc-frame-label">{label}</div>
       <div

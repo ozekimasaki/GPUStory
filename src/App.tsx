@@ -186,6 +186,9 @@ const NodeView = memo(function NodeView({
           backdrop={inst.backdrop}
           globals={inst.globals}
           zoom={zoom}
+          storyId={inst.storyId}
+          variantId={inst.variantId}
+          storyKey={inst.storyKey}
         >
           {hasLifecycle(inst) ? (
             <StoryLifecycleCell inst={inst} context={context} />
@@ -1685,6 +1688,7 @@ export function App() {
                 key: panel.id,
                 storyId: panelTarget?.storyId ?? null,
                 viewMode: isDocsFocus ? 'docs' : 'story',
+                parameters: panelTarget?.parameters,
               });
             })()
           ) : (
