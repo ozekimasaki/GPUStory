@@ -439,3 +439,47 @@ StoryCanvas も同じ前提を採る。addon はビルド時に信頼された�
 
 残る差分: Phase 2–10。Phase 1 では manager UI、Controls、toolbar、play、Docs、addon 実行、a11y、
 静的 build は未実装（本計画のフェーズ順で追加する）。
+
+### Phase 2（2026-12-11）
+
+実装:
+
+- `src/stories/nav.ts`: title のスラッシュ階層ツリー、alpha / defined ソート、検索（title / name / id / tags）、
+  tag 絞り込み、端で止まる前後移動、最近見たものの重複排除、`localStorage` 永続化
+  （`storycanvas.sidebar.v1`、最近 8 件）。
+- `src/stories/exportOrder.ts` + `src/stories/csf.ts`: ESM namespace のキーは仕様上ソートされるため、
+  CSF の定義順は `?raw` のソースから export 出現順を取り出す（Storybook indexer と同じ考え方）。
+  variant はこの順で index に載り、defined ソートで source 順に表示される。
+- `src/shell/Sidebar.tsx`: 固定幅 260px の階層ツリー、検索（Enter で先頭を開く）、tag / 並び順の select、
+  折りたたみ（件数付き）、最近見たもの、表示件数フッター。
+- `src/shell/FocusBar.tsx`: title / name、位置 / 総数、前後移動（端は disabled）、copy link
+  （成功時のみコピー済み表示、aria-live 通知）、remount、閉じる。
+- `src/shell/Shortcuts.tsx`: `?` で開くショートカット一覧。開いたら閉じるボタンへフォーカス。
+- `src/App.tsx`: focus の index 解決、最近見たものの記録、URL `nav=0`、`/` はサイドバー検索へ
+  フォーカス（閉じていれば開く）、`j/k`、`Enter`、copy、remount（NodeView の key に epoch）、
+  `window.__scNav` の観測用ハンドル。キャンバス側のセル検索はクリックで従来どおり使える。
+- `vite/workspace.ts`: `add_story_variant` が書き込み後に Vite の full reload を明示送信し、
+  `reload: 'full' | 'hmr'` を返す。watcher のタイミング頼みだった authoring のフレーク原因を修正。
+- `scripts/verify-authoring.mjs`: full reload を sentinel の消滅で待ち、mount 完了後に registry を
+  観測する。待機時間はページ側 longpoll（10 秒）より長く取り、1 回の試行で諦めない。
+- `scripts/verify-manager-nav.mjs` / `scripts/unit/nav.test.mjs` / `scripts/unit/export-order.test.mjs`。
+
+検証:
+
+| ゲート | 結果 |
+|---|---|
+| `typecheck` / `build` | pass |
+| unit / `check:contract` / `lint:test` | 45 pass / 30 tools protocol 2 / 22 ファイル |
+| `verify:nav` | pass（86 stories / 86 tree / 22 groups、検索 4 件、defined 順、copy、remount、`/`・`j/k`・`?`、reload 復元、`nav=0`、0 error / 0 4xx） |
+| `verify:authoring` | pass（15 checks、連続 2 回とも variantHot 成功） |
+| `verify:storybook` | pass |
+| `verify:csf` / `verify:locale` | pass（40 インスタンス / 16 decorator、16 ロケール / 44 ボタン） |
+| 既存 `verify:*` | pass（20 スイート、すべて exit 0） |
+| `verify:kpi` | pass（VRT 中央値 9626ms < 10000、DOM 中央値 66fps ≥ 60、functional gates 全 true、initial/verdict quiet） |
+| `git diff --check` / `npm pack --dry-run` | 0 / 175 files・647KB（`dist/` は `.gitignore` 済みで publish 用の `files` 指定のみ） |
+
+証跡: `../GPUStory-verify/phase2/`（sidebar.png、focus.png、shortcuts.png、
+manager-nav-verify.json、gates.txt）、KPI は `../GPUStory-verify/kpi-verify.json`。
+
+残差分: Phase 3 以降（Controls / Actions、toolbar、interactions、Docs、addons、a11y、
+静的ビルド、preview API 残り）。

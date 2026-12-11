@@ -1,5 +1,5 @@
 import { Fragment, type ReactNode, type RefObject } from 'react';
-import { Layers, Magnet, Maximize, Pencil, RotateCcw, Search } from 'lucide-react';
+import { Layers, Magnet, Maximize, PanelLeft, Pencil, RotateCcw, Search } from 'lucide-react';
 import type { StorycanvasPlugin } from '../plugins/types';
 
 export type ModeSetting = 'auto' | 'gpu' | 'dom';
@@ -27,6 +27,8 @@ interface ToolbarProps {
   resetArmed: boolean;
   canReset: boolean;
   onReset: () => void;
+  sidebarOpen: boolean;
+  onToggleSidebar: () => void;
 }
 
 const border = { borderColor: 'light-dark(#e4e4e7,#27272a)' };
@@ -54,6 +56,8 @@ export function Toolbar({
   resetArmed,
   canReset,
   onReset,
+  sidebarOpen,
+  onToggleSidebar,
 }: ToolbarProps) {
   const modeButton = (value: ModeSetting, label: string) => (
     <button
@@ -102,6 +106,21 @@ export function Toolbar({
       style={{ background: 'light-dark(#ffffff, #111113)', borderColor: 'light-dark(#e4e4e7, #27272a)' }}
     >
       <span className="shrink-0 text-sm font-semibold tracking-tight">StoryCanvas</span>
+      <button
+        type="button"
+        onClick={onToggleSidebar}
+        aria-pressed={sidebarOpen}
+        aria-label={sidebarOpen ? 'ストーリー一覧を閉じる' : 'ストーリー一覧を開く'}
+        title={sidebarOpen ? 'ストーリー一覧を閉じる' : 'ストーリー一覧を開く'}
+        data-testid="toolbar-sidebar"
+        className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md ${
+          sidebarOpen
+            ? 'bg-[light-dark(#18181b,#fafafa)] text-[light-dark(#fafafa,#18181b)]'
+            : 'text-[light-dark(#52525b,#a1a1aa)] hover:bg-[light-dark(#e4e4e7,#27272a)]'
+        }`}
+      >
+        <PanelLeft size={14} aria-hidden />
+      </button>
       <div className="relative shrink-0">
         <Search size={13} aria-hidden className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-[light-dark(#71717a,#a1a1aa)]" />
         <input
@@ -109,8 +128,8 @@ export function Toolbar({
           type="search"
           value={query}
           onChange={(e) => onQuery(e.target.value)}
-          placeholder="検索 ( / )"
-          aria-label="ストーリー検索"
+          placeholder="セル検索"
+          aria-label="セル検索"
           data-testid="toolbar-search"
           className="h-7 w-44 rounded-md border bg-transparent pl-7 pr-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-[light-dark(#a1a1aa,#52525b)]"
           style={border}

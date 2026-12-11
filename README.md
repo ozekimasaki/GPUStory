@@ -1244,6 +1244,28 @@ globals の URL 優先、再読込後の initialGlobals、runtime counter の se
 `verify:locale` 16 / 44、`verify:*` 一式、KPI 6 ゲート（VRT 中央値 9,626 ms / DOM 66.0 fps）も合格。
 証拠は `../GPUStory-verify/phase1/`。
 
+## Storybook v8 パリティ（Phase 2: manager navigation）
+
+Phase 2 は story を選ぶ manager 側の導線を実装する。
+
+- 左サイドバーは title の `/` で階層化し、検索（title / name / id / tags）、tag 絞り込み、
+  A–Z / 定義順のソート、グループ折りたたみ、最近見たもの（最大 8 件）を持つ。状態は
+  `localStorage`（`storycanvas.sidebar.v1`）と URL `nav=0` に保存する。
+- 定義順は ESM namespace のキー順では取れないため、CSF のソースから export の出現順を読む。
+  variant の index 順とサイドバー表示が Storybook の indexer と同じ定義順になる。
+- フォーカスバーは title / name、位置 / 総数、前後移動、copy link、remount、解除を提供する。
+  remount は NodeView の key を進めて実際に再マウントする。
+- `/` はサイドバー検索へフォーカスし、`j` / `k` で前後、`Enter` で検索結果の先頭、`?` で
+  ショートカット一覧を開く。キャンバス側のセル検索はツールバーの入力欄から使う。
+- `add_story_variant` は書き込み後に Vite の full reload を明示送信する。authoring 検証は
+  reload を sentinel で待ち、ページ側 longpoll より長いタイムアウトで registry を観測する。
+
+検証（2026-12-11・ego lite）: `verify:nav` 合格（86 stories / 22 groups、検索、defined 順、
+copy link、remount、キーボード、reload 復元、`nav=0`、console error 0 / 4xx 0）。
+`verify:authoring` は 15 checks を連続実行でも安定して合格。`verify:mcp`、`verify:storybook`、
+`verify:csf`（40 / 16）、`verify:locale`（16 / 44）を含む既存の `verify:*` と KPI も合格。
+証拠は `../GPUStory-verify/phase2/`。
+
 ## 既知の制約
 
 外部要因または上流の挙動によるもので、このリポジトリの実装では解消できないもの。

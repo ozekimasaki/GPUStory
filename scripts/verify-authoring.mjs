@@ -90,17 +90,26 @@ export async function run(ego, _args, opts = {}) {
       label: 'Alt',
       markup: { tag: 'p', text: 'Alternative variant' },
     };
+    // 変種追加は full reload を伴う。reload 完了は sentinel の消滅で判定する。
+    await page.evaluate('window.__scReloadProbe = true');
     const variant = await call('add_story_variant', { storyId: STORY_ID, variant: alt, dryRun: false });
+    await page.waitForFunction('window.__scReloadProbe === undefined', undefined, { timeout: 30000 });
+    await page.waitForFunction(
+      'typeof window.__scMountMs === "number" && window.__scCanvas && window.__scCanvas.getStats().pending === 0',
+      undefined,
+      { timeout: 120000 },
+    );
     const onDisk = JSON.parse(await fs.readFile(path.join(root, STORY_REL), 'utf8'));
     checks.variant = !variant.isError && onDisk.variants.length === 2 && onDisk.variants[1].id === 'alt';
 
     // HMR 後の registry に alt が載るまで条件で待つ（stories ツールで観測）。
+    // ページ側 longpoll (10s) より待機を長くしないと、reload 中に 1 回だけ試して諦める。
     checks.variantHot = await waitFor(
       async () => {
         const r = await call('stories', { storyId: STORY_ID });
         return r.json?.stories?.[0]?.variants?.some((v) => v.id === 'alt');
       },
-      { timeout: 8000, label: 'variant alt の HMR 反映' },
+      { timeout: 25000, label: 'variant alt の HMR 反映' },
     );
 
     const added = await call('add_instances', { storyId: STORY_ID, variantId: 'default', count: 1 });

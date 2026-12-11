@@ -30,6 +30,9 @@ import { StoryFrame } from './shell/StoryFrame';
 import { Toolbar, type ModeSetting } from './shell/Toolbar';
 import { StatusBar } from './shell/StatusBar';
 import { EmptyState } from './shell/EmptyState';
+import { Sidebar } from './shell/Sidebar';
+import { FocusBar } from './shell/FocusBar';
+import { Shortcuts } from './shell/Shortcuts';
 import { useFilmstrip } from './shell/useFilmstrip';
 import { useProgressiveMount } from './shell/useProgressiveMount';
 import { storyStore } from './stories/store';
@@ -43,6 +46,13 @@ import { previewAnnotations } from './stories/previewConfig';
 import { mergePreviewAnnotations } from './stories/previewAnnotations';
 import { getProjectAnnotations, subscribeProjectAnnotations } from './stories/previewApi';
 import { buildStoryIndex, findIndexEntry } from './stories/storyIndex';
+import {
+  adjacentEntry,
+  indexTagList,
+  loadSidebarState,
+  pushRecent,
+  saveSidebarState,
+} from './stories/nav';
 import { buildArgsParam, buildGlobalsParam, parseArgsParam, parseGlobalsParam, resolveStoryPath, storyPath } from './stories/urlState';
 import { runtime } from './stories/runtime';
 import { StoryRuntimeProvider } from './stories/runtimeContext';
@@ -180,6 +190,21 @@ export function App() {
     const entry = resolveStoryPath(buildStoryIndex(registry.stories), params.get('path'));
     return entry ? { storyId: entry.storyId, variantId: entry.variantId } : null;
   });
+  const [sidebarState, setSidebarState] = useState(loadSidebarState);
+  const [navOpen, setNavOpen] = useState(() => params.get('nav') !== '0');
+  const [sidebarTag, setSidebarTag] = useState<string | null>(null);
+  const [remountEpoch, setRemountEpoch] = useState(0);
+  const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [sidebarFocusSeq, setSidebarFocusSeq] = useState(0);
+  const sidebarSearchRef = useRef<HTMLInputElement | null>(null);
+  useEffect(() => {
+    if (sidebarFocusSeq > 0) sidebarSearchRef.current?.focus();
+  }, [sidebarFocusSeq]);
+  useEffect(() => {
+    saveSidebarState(sidebarState);
+  }, [sidebarState]);
   const includeAnimated = useMemo(() => params.get('animated') === '1', []);
   const [n] = useState(initialN);
   const [cap] = useState(initialCap);
@@ -254,6 +279,25 @@ export function App() {
         : expanded,
     [expanded, focus],
   );
+  const focusEntry = useMemo(
+    () => (focus ? findIndexEntry(storyIndex, focus.storyId, focus.variantId) : null),
+    [focus, storyIndex],
+  );
+  const focusPosition = useMemo(
+    () => (focusEntry ? storyIndex.findIndex((entry) => entry.id === focusEntry.id) + 1 : 0),
+    [focusEntry, storyIndex],
+  );
+  const prevEntry = useMemo(() => adjacentEntry(storyIndex, focus, -1), [storyIndex, focus]);
+  const nextEntry = useMemo(() => adjacentEntry(storyIndex, focus, 1), [storyIndex, focus]);
+  const indexTags = useMemo(() => indexTagList(storyIndex), [storyIndex]);
+  useEffect(() => {
+    if (!focus) return;
+    const key = `${focus.storyId}/${focus.variantId}`;
+    setSidebarState((prev) =>
+      prev.recent[0] === key ? prev : { ...prev, recent: pushRecent(prev.recent, key) },
+    );
+    setCopied(false);
+  }, [focus, storyIndex]);
   const filtered = useMemo(() => filterInstances(focused, query, activeTags), [focused, query, activeTags]);
   const capped = useMemo(() => {
     if (effectiveMode !== 'dom') return { list: filtered, capped: false };
@@ -795,6 +839,7 @@ export function App() {
     set('lod', lodOn ? '' : '0');
     set('edit', editOn ? '1' : '');
     set('snap', snapOn ? '' : '0');
+    set('nav', navOpen ? '' : '0');
     history.replaceState(null, '', url);
   }, [
     query,
@@ -806,6 +851,7 @@ export function App() {
     lodOn,
     editOn,
     snapOn,
+    navOpen,
     focus,
     storyIndex,
     focused,
@@ -951,6 +997,95 @@ export function App() {
     setActiveTags((prev) => (prev.includes(t) ? prev.filter((x) => x !== t) : [...prev, t]));
   }, []);
 
+  const selectEntry = useCallback((entry: { storyId: string; variantId: string }) => {
+    setFocus({ storyId: entry.storyId, variantId: entry.variantId });
+  }, []);
+
+  const navigateStory = useCallback(
+    (delta: -1 | 1) => {
+      const entry = adjacentEntry(storyIndex, focus, delta);
+      if (entry) setFocus({ storyId: entry.storyId, variantId: entry.variantId });
+    },
+    [storyIndex, focus],
+  );
+
+  const toggleGroup = useCallback((id: string) => {
+    setSidebarState((prev) => ({
+      ...prev,
+      collapsed: prev.collapsed.includes(id)
+        ? prev.collapsed.filter((x) => x !== id)
+        : [...prev.collapsed, id],
+    }));
+  }, []);
+
+  const copyLink = useCallback(async () => {
+    let ok = false;
+    try {
+      await navigator.clipboard.writeText(location.href);
+      ok = true;
+    } catch {
+      // clipboard API が使えない環境では execCommand に落とす。
+      try {
+        const area = document.createElement('textarea');
+        area.value = location.href;
+        area.setAttribute('readonly', '');
+        area.style.position = 'fixed';
+        area.style.opacity = '0';
+        document.body.appendChild(area);
+        area.select();
+        ok = document.execCommand('copy');
+        area.remove();
+      } catch {
+        ok = false;
+      }
+    }
+    if (!ok) return;
+    setCopied(true);
+    if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = window.setTimeout(() => setCopied(false), 1800);
+  }, []);
+  useEffect(
+    () => () => {
+      if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
+    },
+    [],
+  );
+
+  const remountFocused = useCallback(() => {
+    setRemountEpoch((epoch) => epoch + 1);
+  }, []);
+
+  const closeSidebar = useCallback(() => setNavOpen(false), []);
+
+  useEffect(() => {
+    const w = window as unknown as Record<string, unknown>;
+    w.__scNav = {
+      open: navOpen,
+      focus,
+      entry: focusEntry,
+      position: focusPosition,
+      total: storyIndex.length,
+      recent: sidebarState.recent,
+      collapsed: sidebarState.collapsed,
+      sort: sidebarState.sort,
+      tag: sidebarTag,
+      next: () => navigateStory(1),
+      prev: () => navigateStory(-1),
+      select: (storyId: string, variantId: string) => setFocus({ storyId, variantId }),
+      remountEpoch,
+    };
+  }, [
+    navOpen,
+    focus,
+    focusEntry,
+    focusPosition,
+    storyIndex,
+    sidebarState,
+    sidebarTag,
+    navigateStory,
+    remountEpoch,
+  ]);
+
   const addExtraInstances = useCallback((spec: Omit<ExtraInstanceSpec, 'id' | 'createdAt'>): number => {
     const meta = registryRef.current.stories.find((s) => s.id === spec.storyId);
     const variant = meta?.variants.find((v) => v.id === spec.variantId);
@@ -1079,6 +1214,10 @@ export function App() {
       const t = e.target as HTMLElement | null;
       const inInput = t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || !!t?.isContentEditable;
       if (e.key === 'Escape') {
+        if (shortcutsOpen) {
+          setShortcutsOpen(false);
+          return;
+        }
         // 編集モードではエディタがスコープ解除 → 選択解除の順に扱う。
         if (editOn) return;
         if (drillPath.length > 0) {
@@ -1102,7 +1241,17 @@ export function App() {
       if (inInput) return;
       if (e.key === '/') {
         e.preventDefault();
-        searchRef.current?.focus();
+        setNavOpen(true);
+        setSidebarFocusSeq((seq) => seq + 1);
+      } else if (e.key === '?') {
+        e.preventDefault();
+        setShortcutsOpen((open) => !open);
+      } else if (e.key === 'j') {
+        e.preventDefault();
+        navigateStory(1);
+      } else if (e.key === 'k') {
+        e.preventDefault();
+        navigateStory(-1);
       } else if (e.key === 'f') {
         fit();
       } else if (e.key === 'e') {
@@ -1113,7 +1262,7 @@ export function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [fit, selection, drillPath, editOn, focus]);
+  }, [fit, selection, drillPath, editOn, focus, shortcutsOpen, navigateStory]);
 
   const autoRef = useRef(false);
   useEffect(() => {
@@ -1167,45 +1316,86 @@ export function App() {
         resetArmed={resetArmed}
         canReset={Object.keys(edits).length > 0 || Object.keys(nodeEdits).length > 0}
         onReset={onResetEdits}
+        sidebarOpen={navOpen}
+        onToggleSidebar={() => setNavOpen((open) => !open)}
       />
-      <div className="fixed inset-x-0 bottom-8 top-12">
-        <CanvasStage
-          key={`${effectiveMode}:${resetEpoch}`}
-          mode={effectiveMode}
-          initialCamera={cameraRef.current}
-          background={systemDark ? '#09090b' : '#f4f4f5'}
-          onReady={handleReady}
-        >
-          <EditorBridge
-            onSelection={setSelection}
-            onDrill={onDrill}
-            edit={editOn}
-            snap={snapOn}
-            bounds={layout.bounds}
-            onEdits={onEditCommit}
-            onNodeRects={onNodeRects}
-            onApi={(api) => {
-              editorApiRef.current = api;
-            }}
+      {navOpen && (
+        <Sidebar
+          entries={storyIndex}
+          focus={focus}
+          tags={indexTags}
+          recent={sidebarState.recent}
+          collapsed={sidebarState.collapsed}
+          sort={sidebarState.sort}
+          tag={sidebarTag}
+          onSelect={selectEntry}
+          onToggleGroup={toggleGroup}
+          onSort={(sort) => setSidebarState((prev) => ({ ...prev, sort }))}
+          onTag={setSidebarTag}
+          onClearRecent={() => setSidebarState((prev) => ({ ...prev, recent: [] }))}
+          onClose={closeSidebar}
+          searchRef={sidebarSearchRef}
+        />
+      )}
+      <div
+        className="fixed bottom-8 top-12 flex flex-col"
+        style={{ left: navOpen ? 260 : 0, right: 0 }}
+      >
+        {focusEntry && (
+          <FocusBar
+            title={focusEntry.title}
+            name={focusEntry.name}
+            position={focusPosition}
+            total={storyIndex.length}
+            canPrev={!!prevEntry}
+            canNext={!!nextEntry}
+            copied={copied}
+            onPrev={() => navigateStory(-1)}
+            onNext={() => navigateStory(1)}
+            onCopy={() => void copyLink()}
+            onRemount={remountFocused}
+            onClose={() => setFocus(null)}
           />
-          {layout.labels.map((l) => (
-            <CanvasNode key={l.key} x={l.rect.x} y={l.rect.y} width={l.rect.width} height={l.rect.height}>
-              <div className="sc-section-label">{l.text}</div>
-            </CanvasNode>
-          ))}
-          {visibleInstances.map((inst) => (
-            <NodeView
-              key={inst.key}
-              inst={inst}
-              rect={nodeRects[inst.key] ?? inst.rect}
-              mutation={mutation}
-              live={lodSnap.liveKeys.has(inst.key)}
-              placeholder={lodSnap.placeholders.get(inst.key) ?? null}
-              refractionOff={lodSnap.refractionOffKeys.has(inst.key)}
-              registerNode={registerNode}
+        )}
+        <div className="relative min-h-0 flex-1">
+          <CanvasStage
+            key={`${effectiveMode}:${resetEpoch}`}
+            mode={effectiveMode}
+            initialCamera={cameraRef.current}
+            background={systemDark ? '#09090b' : '#f4f4f5'}
+            onReady={handleReady}
+          >
+            <EditorBridge
+              onSelection={setSelection}
+              onDrill={onDrill}
+              edit={editOn}
+              snap={snapOn}
+              bounds={layout.bounds}
+              onEdits={onEditCommit}
+              onNodeRects={onNodeRects}
+              onApi={(api) => {
+                editorApiRef.current = api;
+              }}
             />
-          ))}
-        </CanvasStage>
+            {layout.labels.map((l) => (
+              <CanvasNode key={l.key} x={l.rect.x} y={l.rect.y} width={l.rect.width} height={l.rect.height}>
+                <div className="sc-section-label">{l.text}</div>
+              </CanvasNode>
+            ))}
+            {visibleInstances.map((inst) => (
+              <NodeView
+                key={`${inst.key}:${remountEpoch}`}
+                inst={inst}
+                rect={nodeRects[inst.key] ?? inst.rect}
+                mutation={mutation}
+                live={lodSnap.liveKeys.has(inst.key)}
+                placeholder={lodSnap.placeholders.get(inst.key) ?? null}
+                refractionOff={lodSnap.refractionOffKeys.has(inst.key)}
+                registerNode={registerNode}
+              />
+            ))}
+          </CanvasStage>
+        </div>
       </div>
       {filtered.length === 0 && (
         <EmptyState
@@ -1235,6 +1425,7 @@ export function App() {
       {pluginList.map((plugin) =>
         plugin.render && openIds.has(plugin.id) ? <Fragment key={plugin.id}>{plugin.render(ctx)}</Fragment> : null,
       )}
+      {shortcutsOpen && <Shortcuts onClose={() => setShortcutsOpen(false)} />}
     </div>
   );
 }

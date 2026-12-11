@@ -91,7 +91,7 @@ export async function run(ego, _args, opts = {}) {
 
     // W7: 実ユーザー入力（検索タイプ）で layout が変化 → 短時間で view が更新される
     const before = out.view.view.length;
-    await page.keyboard.press('/');
+    await page.click('[data-testid="toolbar-search"]');
     await page.keyboard.type('switch');
     const v2 = await waitFor(
       async () => {

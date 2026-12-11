@@ -462,8 +462,17 @@ export function workspacePlugin(state: WorkspaceState): Plugin {
                 await atomicWrite(abs, Buffer.from(content), true);
                 server.watcher.add(abs);
                 invalidateGlobHosts(abs);
+                const reload = body.reload !== false;
+                if (reload) server.hot.send({ type: 'full-reload' });
                 audit(state, { tool: 'add_story_variant', path: jsonRel, bytes: Buffer.byteLength(content) });
-                return send(200, { ok: true, path: jsonRel, mode: 'json', bytes: Buffer.byteLength(content), hash: sha256(content) });
+                return send(200, {
+                  ok: true,
+                  path: jsonRel,
+                  mode: 'json',
+                  bytes: Buffer.byteLength(content),
+                  hash: sha256(content),
+                  reload: reload ? 'full' : 'hmr',
+                });
               }
               requireFlags(['write', 'scaffold', 'codeGen']);
               const { abs } = resolveWritePath(state, tsxRel, { ext: ['.tsx'] });
@@ -488,8 +497,17 @@ export function workspacePlugin(state: WorkspaceState): Plugin {
               await atomicWrite(abs, Buffer.from(next), true);
               server.watcher.add(abs);
               invalidateGlobHosts(abs);
+              const reload = body.reload !== false;
+              if (reload) server.hot.send({ type: 'full-reload' });
               audit(state, { tool: 'add_story_variant', path: tsxRel, bytes: Buffer.byteLength(next) });
-              return send(200, { ok: true, path: tsxRel, mode: 'tsx', bytes: Buffer.byteLength(next), hash: sha256(next) });
+              return send(200, {
+                ok: true,
+                path: tsxRel,
+                mode: 'tsx',
+                bytes: Buffer.byteLength(next),
+                hash: sha256(next),
+                reload: reload ? 'full' : 'hmr',
+              });
             }
 
             if (head === 'scaffold' && parts[1] === 'component') {

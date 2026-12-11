@@ -13,6 +13,7 @@ import type {
   VariantSpec,
 } from './types';
 import type { StorySource } from './loader';
+import { exportOrderOf } from './exportOrder';
 
 type AnyFn = (...args: any[]) => any;
 
@@ -81,7 +82,11 @@ function tagsOf(tags: string[] | undefined): string[] {
   return (tags ?? []).filter((t) => typeof t === 'string' && t !== 'autodocs' && t !== 'dev' && t !== 'test');
 }
 
-export function csfToMeta(exported: Record<string, unknown>, path: string): StoryMeta | null {
+export function csfToMeta(
+  exported: Record<string, unknown>,
+  path: string,
+  exportOrder: readonly string[] = [],
+): StoryMeta | null {
   const meta = exported.default as CsfMetaObject | undefined;
   if (!meta || typeof meta !== 'object') return null;
   const fallbackTitle = path
@@ -93,7 +98,20 @@ export function csfToMeta(exported: Record<string, unknown>, path: string): Stor
   const baseTags = ['csf', ...tagsOf(meta.tags)];
   const variants: VariantSpec<Record<string, unknown>>[] = [];
 
-  for (const [exportName, value] of Object.entries(exported)) {
+  const entries = Object.entries(exported);
+  if (exportOrder.length > 0) {
+    const rank = new Map(exportOrder.map((name, i) => [name, i]));
+    entries.sort((a, b) => {
+      const ra = rank.get(a[0]);
+      const rb = rank.get(b[0]);
+      if (ra === undefined && rb === undefined) return 0;
+      if (ra === undefined) return 1;
+      if (rb === undefined) return -1;
+      return ra - rb;
+    });
+  }
+
+  for (const [exportName, value] of entries) {
     if (exportName === 'default') continue;
     if (meta.includeStories && !matches(meta.includeStories, exportName)) continue;
     if (matches(meta.excludeStories, exportName)) continue;
@@ -174,6 +192,11 @@ export function csfToMeta(exported: Record<string, unknown>, path: string): Stor
 }
 
 const modules = import.meta.glob('./**/*.stories.tsx', { eager: true }) as Record<string, Record<string, unknown>>;
+const rawModules = import.meta.glob('./**/*.stories.tsx', {
+  eager: true,
+  query: '?raw',
+  import: 'default',
+}) as Record<string, string>;
 
 export const csfSource: StorySource = {
   id: 'csf',
@@ -181,7 +204,8 @@ export const csfSource: StorySource = {
     const counts = new Map<string, number>();
     const out: StoryMeta[] = [];
     for (const [path, mod] of Object.entries(modules)) {
-      const meta = csfToMeta(mod, path);
+      const raw = rawModules[path];
+      const meta = csfToMeta(mod, path, raw ? exportOrderOf(raw) : []);
       if (!meta) {
         console.warn(`[storycanvas] skip invalid CSF module (missing default export or stories): ${path}`);
         continue;
