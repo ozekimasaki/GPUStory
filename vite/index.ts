@@ -5,6 +5,7 @@ import { agentPlugin } from './agent';
 import { aiPlugin } from './ai';
 import { defaultWorkspaceState } from './flags';
 import { workspacePlugin } from './workspace';
+import { docgenPlugin } from './docgen';
 
 export interface StorycanvasPluginOptions {
   baselinesDir?: string;
@@ -32,5 +33,6 @@ export function storycanvasPlugin(opts: StorycanvasPluginOptions = {}): Plugin[]
     }),
     aiPlugin(),
     workspacePlugin(state),
+    docgenPlugin(),
   ];
 }

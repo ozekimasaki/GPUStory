@@ -44,6 +44,7 @@
     "verify:controls": "node scripts/run-ego.mjs scripts/verify-controls.mjs",
     "verify:toolbar": "node scripts/run-ego.mjs scripts/verify-toolbar.mjs",
     "verify:interactions": "node scripts/run-ego.mjs scripts/verify-interactions.mjs",
+    "verify:docs": "node scripts/run-ego.mjs scripts/verify-docs.mjs",
     "verify:export": "node scripts/verify-export.mjs",
     "verify:export-ui": "node scripts/run-ego.mjs scripts/verify-export-ui.mjs",
     "verify:dynamic": "node scripts/run-ego.mjs scripts/verify-dynamic.mjs",
@@ -55,15 +56,18 @@
     "verify:export-snapshot": "node scripts/run-ego.mjs scripts/verify-export-snapshot.mjs"
   },
   "dependencies": {
+    "@mdx-js/mdx": "^3.1.1",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@radix-ui/react-checkbox": "^1.3.3",
     "@zumer/snapdom": "^3.7.6",
+    "axe-core": "^4.14.1",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "glisse": "1.0.2",
     "gpucanvas": "0.7.0",
     "lucide-react": "^0.556.0",
     "react": "19.2.4",
+    "react-docgen": "^8.0.5",
     "react-dom": "19.2.4",
     "tailwind-merge": "^3.4.0"
   },

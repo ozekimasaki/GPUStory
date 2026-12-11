@@ -51,7 +51,10 @@ import type { StoryContext, StoryInstance, Theme } from './stories/types';
 import { previewAnnotations } from './stories/previewConfig';
 import { mergePreviewAnnotations } from './stories/previewAnnotations';
 import { getProjectAnnotations, subscribeProjectAnnotations } from './stories/previewApi';
-import { buildStoryIndex, findIndexEntry } from './stories/storyIndex';
+import { buildStoryIndex, findIndexEntry, type StoryIndexEntry } from './stories/storyIndex';
+import { autodocsEntries, docsPath, isDocsEntry, mergeDocsEntries, mdxDocsEntries, type DocsEntry } from './docs/registry';
+import { mdxDocFiles } from './docs/mdx';
+import { DocsView } from './docs/DocsView';
 import {
   adjacentEntry,
   indexTagList,
@@ -96,6 +99,10 @@ const params = new URLSearchParams(location.search);
 const initialN = parseInt(params.get('n') ?? '0', 10) || 0;
 const initialCap = parseInt(params.get('cap') ?? '300', 10) || 300;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+function pathForEntry(entry: { id: string; type: 'story' | 'docs' }): string {
+  return entry.type === 'docs' ? docsPath(entry) : storyPath(entry as Parameters<typeof storyPath>[0]);
+}
 
 function SyntheticPlaceholder({ title, theme }: { title: string; theme: Theme }) {
   return (
@@ -209,8 +216,12 @@ export function App() {
   const preview = useMemo(() => mergePreviewAnnotations(previewAnnotations, projectAnnotations), [projectAnnotations]);
   const runtimeSnap = useSyncExternalStore(runtime.subscribe, runtime.getSnapshot, runtime.getSnapshot);
   const storyIndex = useMemo(() => buildStoryIndex(registry.stories), [registry]);
+  const allIndex = useMemo<(StoryIndexEntry | DocsEntry)[]>(
+    () => [...storyIndex, ...mergeDocsEntries(autodocsEntries(registry.stories), mdxDocsEntries(mdxDocFiles))],
+    [storyIndex, registry],
+  );
   const [focus, setFocus] = useState<{ storyId: string; variantId: string } | null>(() => {
-    const entry = resolveStoryPath(buildStoryIndex(registry.stories), params.get('path'));
+    const entry = resolveStoryPath(allIndex, params.get('path'));
     return entry ? { storyId: entry.storyId, variantId: entry.variantId } : null;
   });
   const [sidebarState, setSidebarState] = useState(loadSidebarState);
@@ -274,7 +285,7 @@ export function App() {
   useEffect(() => {
     const raw = params.get('path');
     if (!raw) return;
-    const entry = resolveStoryPath(storyIndex, raw);
+    const entry = resolveStoryPath(allIndex, raw);
     if (!entry) {
       if (!pathWarnRef.current) {
         pathWarnRef.current = true;
@@ -287,7 +298,7 @@ export function App() {
         ? prev
         : { storyId: entry.storyId, variantId: entry.variantId },
     );
-  }, [storyIndex]);
+  }, [allIndex]);
   const globalsHydratedRef = useRef(false);
   const argsHydratedRef = useRef(false);
   useEffect(() => {
@@ -311,16 +322,17 @@ export function App() {
     [expanded, focus],
   );
   const focusEntry = useMemo(
-    () => (focus ? findIndexEntry(storyIndex, focus.storyId, focus.variantId) : null),
-    [focus, storyIndex],
+    () => (focus ? findIndexEntry<StoryIndexEntry | DocsEntry>(allIndex, focus.storyId, focus.variantId) : null),
+    [focus, allIndex],
   );
+  const isDocsFocus = focusEntry ? isDocsEntry(focusEntry) : false;
   const focusPosition = useMemo(
-    () => (focusEntry ? storyIndex.findIndex((entry) => entry.id === focusEntry.id) + 1 : 0),
-    [focusEntry, storyIndex],
+    () => (focusEntry ? allIndex.findIndex((entry) => entry.id === focusEntry.id) + 1 : 0),
+    [focusEntry, allIndex],
   );
-  const prevEntry = useMemo(() => adjacentEntry(storyIndex, focus, -1), [storyIndex, focus]);
-  const nextEntry = useMemo(() => adjacentEntry(storyIndex, focus, 1), [storyIndex, focus]);
-  const indexTags = useMemo(() => indexTagList(storyIndex), [storyIndex]);
+  const prevEntry = useMemo(() => adjacentEntry(allIndex, focus, -1), [allIndex, focus]);
+  const nextEntry = useMemo(() => adjacentEntry(allIndex, focus, 1), [allIndex, focus]);
+  const indexTags = useMemo(() => indexTagList(allIndex), [allIndex]);
   const panelTarget = focusEntry ? (focused[0] ?? null) : null;
   const controlsCount = useMemo(
     () => (panelTarget ? visibleControlKeys(panelTarget.argTypes, panelTarget.args, panelTarget.globals).length : 0),
@@ -347,7 +359,7 @@ export function App() {
       prev.recent[0] === key ? prev : { ...prev, recent: pushRecent(prev.recent, key) },
     );
     setCopied(false);
-  }, [focus, storyIndex]);
+  }, [focus, allIndex]);
   const filtered = useMemo(() => filterInstances(focused, query, activeTags), [focused, query, activeTags]);
   const capped = useMemo(() => {
     if (effectiveMode !== 'dom') return { list: filtered, capped: false };
@@ -613,6 +625,7 @@ export function App() {
   useEffect(() => {
     const w = window as unknown as Record<string, unknown>;
     w.__scIndex = storyIndex;
+    w.__scDocsIndex = allIndex.filter((entry) => entry.type === 'docs');
     w.__scStoryModel = registry.stories.map((story) => ({
       ...summarizeStory(story),
       args: story.args ?? {},
@@ -627,7 +640,7 @@ export function App() {
       globalTypes: preview.globalTypes ?? {},
       parameters: preview.parameters ?? {},
     };
-  }, [storyIndex, preview, registry]);
+  }, [storyIndex, allIndex, preview, registry]);
 
   useEffect(() => {
     const w = window as unknown as Record<string, unknown>;
@@ -913,8 +926,8 @@ export function App() {
   useEffect(() => {
     const url = new URL(location.href);
     const set = (k: string, v: string) => (v ? url.searchParams.set(k, v) : url.searchParams.delete(k));
-    const pathEntry = focus ? findIndexEntry(storyIndex, focus.storyId, focus.variantId) : null;
-    set('path', pathEntry ? storyPath(pathEntry) : '');
+    const pathEntry = focus ? findIndexEntry(allIndex, focus.storyId, focus.variantId) : null;
+    set('path', pathEntry ? pathForEntry(pathEntry) : '');
     // Storybook と同じく、URL には既定値ではなく編集された args だけを載せる。
     const overrides = focus ? runtimeSnap.args[`${focus.storyId}/${focus.variantId}`] ?? {} : {};
     set('args', focus ? buildArgsParam(overrides) : '');
@@ -945,7 +958,7 @@ export function App() {
     panelOpen,
     panelTab,
     focus,
-    storyIndex,
+    allIndex,
     focused,
     runtimeSnap,
   ]);
@@ -1095,10 +1108,10 @@ export function App() {
 
   const navigateStory = useCallback(
     (delta: -1 | 1) => {
-      const entry = adjacentEntry(storyIndex, focus, delta);
+      const entry = adjacentEntry(allIndex, focus, delta);
       if (entry) setFocus({ storyId: entry.storyId, variantId: entry.variantId });
     },
-    [storyIndex, focus],
+    [allIndex, focus],
   );
 
   const toggleGroup = useCallback((id: string) => {
@@ -1187,7 +1200,7 @@ export function App() {
       focus,
       entry: focusEntry,
       position: focusPosition,
-      total: storyIndex.length,
+      total: allIndex.length,
       recent: sidebarState.recent,
       collapsed: sidebarState.collapsed,
       sort: sidebarState.sort,
@@ -1202,7 +1215,7 @@ export function App() {
     focus,
     focusEntry,
     focusPosition,
-    storyIndex,
+    allIndex,
     sidebarState,
     sidebarTag,
     navigateStory,
@@ -1485,7 +1498,7 @@ export function App() {
       />
       {navOpen && (
         <Sidebar
-          entries={storyIndex}
+          entries={allIndex}
           focus={focus}
           tags={indexTags}
           recent={sidebarState.recent}
@@ -1510,7 +1523,7 @@ export function App() {
             title={focusEntry.title}
             name={focusEntry.name}
             position={focusPosition}
-            total={storyIndex.length}
+            total={allIndex.length}
             canPrev={!!prevEntry}
             canNext={!!nextEntry}
             copied={copied}
@@ -1522,6 +1535,15 @@ export function App() {
           />
         )}
         <div className="relative min-h-0 flex-1">
+          {focusEntry && isDocsEntry(focusEntry) ? (
+            <DocsView
+              key={`${focusEntry.id}:${remountEpoch}`}
+              entry={focusEntry}
+              storyEntries={storyIndex}
+              stories={registry.stories}
+              preview={preview}
+            />
+          ) : (
           <CanvasStage
             key={`${effectiveMode}:${resetEpoch}`}
             mode={effectiveMode}
@@ -1560,7 +1582,9 @@ export function App() {
               />
             ))}
           </CanvasStage>
+          )}
         </div>
+        {!isDocsFocus && (
         <PanelDock
           open={panelOpen}
           tab={panelTab}
@@ -1593,8 +1617,9 @@ export function App() {
             <InteractionsPanel storyKey={panelTarget?.storyKey ?? null} />
           )}
         </PanelDock>
+        )}
       </div>
-      {filtered.length === 0 && (
+      {!isDocsFocus && filtered.length === 0 && (
         <EmptyState
           onClear={() => {
             setQuery('');

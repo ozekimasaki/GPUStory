@@ -187,6 +187,7 @@ export function csfToMeta(
     beforeEach: meta.beforeEach,
     afterEach: meta.afterEach,
     description,
+    autodocs: (meta.tags ?? []).includes('autodocs') || (meta.parameters as { docs?: { autodocs?: unknown } } | undefined)?.docs?.autodocs === true,
     sourcePath: path,
   };
 }

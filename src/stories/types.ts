@@ -121,6 +121,8 @@ export interface StoryMeta<P = any> {
   afterEach?: readonly StoryLifecycleHook[];
   /** エクスポートに載せる説明（CSF の parameters.docs.description.component など）。 */
   description?: string;
+  /** meta の tags['autodocs']。Docs エントリ生成に使う。 */
+  autodocs?: boolean;
   /** エクスポートに載せるソースの相対パス。 */
   sourcePath?: string;
   /** DOM を描画しなくても export できる JSON story の素材。 */

@@ -1339,6 +1339,39 @@ console error 0 / 4xx 0）。`verify:*` 22 スイートと unit 76 tests も合�
 の quiet 判定でも未達。機能ゲートはすべて pass）。閾値と製品挙動は据え置き。
 証拠は `../GPUStory-verify/phase5/`。
 
+## Storybook v8 パリティ（Phase 6: Docs）
+
+Phase 6 は autodocs、DocsPage、Doc blocks、MDX、react-docgen を実装する。
+
+- docs は story と同じ index のエントリ（`type: 'docs'`）として sidebar・前後移動・件数・
+  URL に載せる。`tags: ['autodocs']` か `parameters.docs.autodocs` の meta から
+  `<slug>--docs` の autodocs を作り、`.docs.mdx` の frontmatter `title` / `of` から MDX
+  エントリを作る。同じ id は MDX が autodocs を上書きする。
+- URL は Storybook と同じ `?path=/docs/<id>`。docs フォーカス時は CanvasStage と panel dock の
+  代わりに DocsPage を描画し、story の既存レンダリング経路と性能は変えない。
+- blocks は Meta / Title / Subtitle / Description / Primary / Stories / Canvas / Story / Source /
+  Controls / ColorPalette / IconGallery。Canvas は preview / runtime / args を合成して描画し、
+  lifecycle を持つ story は loader / play ごと実行する。Source は実ファイルの export を切り出す。
+  Controls は docgen の props 表と ControlsPanel を併記する。
+- MDX は `@mdx-js/mdx` を動的 import し、ブラウザ内で `evaluate` する。`@storybook/blocks` と
+  相対 import 行は取り除き、block は `components` prop で渡す。実行時 MDX は import 識別子を
+  解決できないため、block の参照は `of="CSF/Status Badge"` のような文字列で書く
+  （Storybook の MDX は import した識別子を渡せる。この差分は既知の制約）。
+- react-docgen 8 は Vite 仮想モジュール `virtual:sc-docgen` として提供する。src 配下の tsx を
+  mtime キャッシュで解析し、props が空のコンポーネントも名前だけ登録する。
+- デモは `Status Badge` の autodocs と `Badge Docs` の MDX ページ。`verify:docs` と
+  unit 2 スイート、`window.__scDocs` / `__scDocsIndex` を追加した。
+
+検証（2026-12-11・ego lite）: `verify:docs` 合格（autodocs の title / canvas / Controls /
+Source / docgen、MDX の 6 見出しと Canvas + Stories、Source の一致、ColorPalette / IconGallery、
+`/docs/<id>` の URL と deep link 再読込、sidebar から story へ復帰、console error 0 / 4xx 0）。
+`verify:*` 23 スイートと unit 86 tests も合格。KPI は **fail**（静穏開始で VRT 中央値
+10,997 ms、DOM 中央値 59.8 fps。開始時 load 3.11/10、終了時 4.23/10 で quiet 判定。機能ゲートは
+すべて pass。閾値と製品挙動は据え置き）。管理画面の絞り込み期待値は 4 → 5 に更新した
+（autodocs の Docs エントリが index と sidebar に載るため。Storybook も docs エントリを index に
+含める）。製品の絞り込み・件数・並びは変えていない。
+証拠は `../GPUStory-verify/phase6/`。
+
 ## 既知の制約
 
 外部要因または上流の挙動によるもので、このリポジトリの実装では解消できないもの。

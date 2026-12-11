@@ -5,7 +5,7 @@ import { Badge } from '../../components/ui/badge';
 const meta = {
   title: 'CSF/Status Badge',
   component: Badge,
-  tags: ['csf-demo'],
+  tags: ['csf-demo', 'autodocs'],
   args: { variant: 'default' },
   parameters: { storycanvas: { height: 64 } },
 };

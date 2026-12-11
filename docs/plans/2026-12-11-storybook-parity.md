@@ -632,3 +632,53 @@ measure-outline.png、toolbar-verify.json、gates.log、kpi4-quiet.log）。
 
 証跡: `../GPUStory-verify/phase5/`（interactions-loaded.png、interactions-error.png、
 interactions-verify.json、gates.log、kpi5.log）。
+
+### Phase 6（2026-12-11）
+
+実装:
+
+- `src/docs/registry.ts`: Storybook v8 と同じく docs も index のエントリにする。`tags: ['autodocs']`
+  または `parameters.docs.autodocs` の meta から `${slug(title)}--docs` の autodocs を作り、
+  `.docs.mdx` の frontmatter `title` / `of` から MDX エントリを作る。同じ id は MDX が
+  autodocs を上書きし、`type: 'docs'` を含む index として sidebar / 前後移動 / URL に載せる。
+- `src/docs/source.ts` / `storySource.ts`: frontmatter の分離、CSF ソースから export 1 件の
+  定義切り出し（型注釈や arrow params を越えて値の開始位置を探す）、stories glob の raw 取得。
+- `src/docs/mdx.ts`: `@mdx-js/mdx` を動的 import して `evaluate` でブラウザ内コンパイルする。
+  `@storybook/blocks` / 相対 import 行だけを除去し、block は `components` prop で渡す。
+- `vite/docgen.ts`: react-docgen 8 を Vite 仮想モジュール `virtual:sc-docgen` として公開する。
+  src 配下の tsx を mtime キャッシュで解析し、dev の add / change / unlink で該当モジュールを
+  無効化する。props が空のコンポーネントも名前だけ登録する（Controls の対象名として使う）。
+- `src/docs/blocks.tsx`: Meta / Title / Subtitle / Description / Primary / Stories / Canvas /
+  Story / Source / Controls / ColorPalette / IconGallery。Canvas は expandVariant で
+  preview / runtime を合成し、lifecycle を持つ story は StoryLifecycleCell で実行する。
+  Source は実ファイルから export を切り出す。Controls は docgen の props 表と ControlsPanel を
+  併記し、編集は runtime に流す。
+- `src/docs/DocsView.tsx`: autodocs（Meta → Description → Primary → Controls → Stories → Source）
+  と MDX ページを描画し、`window.__scDocs` に id / kind / target / status / docgen を公開する。
+- `src/App.tsx`: `allIndex` に docs を合成し、`path=/docs/<id>` の解決・URL 同期・sidebar・
+  前後移動・件数に含める。docs フォーカス時は CanvasStage と panel dock の代わりに DocsView を
+  描画し、`window.__scDocsIndex` を公開する。story の既存経路と性能は変えない。
+- デモ: `status-badge.stories.tsx` に `autodocs` tag、`badge.docs.mdx` に blocks を使う
+  MDX ページを追加。`verify:docs`、`scripts/unit/docs-registry.test.mjs`、
+  `scripts/unit/docs-source.test.mjs` を追加した。
+
+検証:
+
+| ゲート | 結果 |
+|---|---|
+| `verify:docs` | pass（autodocs `csf-status-badge--docs`: title / Canvas 5 / Controls / Source が `export const Default` を含む / react-docgen が `Badge` を認識。MDX `badge-docs--docs`: 見出し 9 行（重複含む）/ Canvas 4 / Stories / Source 一致、`/docs/<id>` の URL と deep link 再読込、sidebar から story へ復帰、0 error / 0 4xx） |
+| typecheck / build | pass（bundle 警告のみ） |
+| unit / contract / lint:test | pass（86 tests、30 tools / protocol 2、contract 差分なし） |
+| `verify:*` 23 スイート | pass（新規 docs と lod / drill / mcp / capabilities / authoring / eval / csf 47 / locale 16 / storybook / nav / controls / toolbar / interactions / export / export-ui / dynamic / delete / session / export-stale / view-text / export-static / export-snapshot） |
+| `verify:kpi` | **fail**。VRT 中央値 10,997 ms（標本 10,845 / 11,118 / 10,997 / 11,425 / 10,949 ms、< 10,000 未達）、DOM 中央値 59.8 fps（59.8 / 60 / 59.1、>= 60 未達）。開始時 load 3.11/10（quiet 判定）、終了時 4.23/10。機能ゲート（filmstrip 11 frames / heap +14 MB、baseline HTTP の post / list / get / delete、HMR 同一 boot 1,265 ms）はすべて pass。idle CPU 64.8%（glisse の既知制約）。閾値・テスト・製品挙動は変更していない |
+
+テスト是正の根拠（製品側の挙動は緩めていない）:
+
+- `verify:nav` の絞り込み件数 4 → 5 と定義順への `csf-status-badge--docs` 追加は、
+  autodocs を有効にした demo（`tags: ['csf-demo', 'autodocs']`）が index に docs エントリを
+  1 件増やすため。Storybook v8 でも `autodocs` tag は `<id>--docs` エントリを index に作り、
+  docs エントリは meta の tags を引き継ぐので、tag 絞り込みの一覧にも Docs が並ぶ。期待値を
+  実データの Storybook 仕様へ合わせただけで、製品の絞り込み・件数・並びは変えていない。
+
+証跡: `../GPUStory-verify/phase6/`（docs-verify.json、autodocs.png、mdx.png、gates.log、
+kpi6b.log、kpi6b-run1.json）。

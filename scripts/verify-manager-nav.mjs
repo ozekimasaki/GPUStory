@@ -212,7 +212,8 @@ export async function run(ego) {
       { label: 'sidebar filter', timeout: 10000 },
     );
     const filtered = await navState(page);
-    need(filtered.flatCount === 4, `filtered entry count: ${filtered.flatCount}`);
+    // Storybook の index は docs エントリも含むため、Status Badge の 4 story + Docs 1 件。
+    need(filtered.flatCount === 5, `filtered entry count: ${filtered.flatCount}`);
     await page.keyboard.press('Enter');
     await waitFor(
       async () => {
@@ -286,6 +287,7 @@ export async function run(ego) {
           'csf-status-badge--secondary',
           'csf-status-badge--outline',
           'csf-status-badge--destructive',
+          'csf-status-badge--docs',
         ]),
       `defined order: ${orderAfter.join(',')}`,
     );

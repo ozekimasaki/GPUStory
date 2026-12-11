@@ -8,7 +8,8 @@ export interface StoryIndexEntry {
   variantId: string;
   tags: string[];
   importPath: string;
-  type: 'story';
+  /** Storybook v8 の index と同じく、docs エントリも同じ型系に載せる。 */
+  type: 'story' | 'docs';
 }
 
 export function slugify(input: string): string {
@@ -49,10 +50,10 @@ export function buildStoryIndex(stories: readonly StoryMeta[]): StoryIndexEntry[
   return out;
 }
 
-export function findIndexEntry(
-  index: readonly StoryIndexEntry[],
+export function findIndexEntry<T extends StoryIndexEntry>(
+  index: readonly T[],
   storyId: string,
   variantId: string,
-): StoryIndexEntry | null {
+): T | null {
   return index.find((entry) => entry.storyId === storyId && entry.variantId === variantId) ?? null;
 }
