@@ -846,3 +846,50 @@ gates.log、kpi8.log）。
 証跡: `../GPUStory-verify/phase9/`（build-verify.json、deep-link.png、refs-verify.json、refs.png、
 suites.log、gates-static.log、kpi9.log、kpi-verify.json、kpi-vrt-panel.png、kpi-1000-stress.png、
 kpi-3000-stress.png）。
+
+### Phase 10（2026-12-11）
+
+実装:
+
+- `src/stories/portable.ts`: `composeStory` / `composeStories`。args の優先順位は
+  argType default < preview < meta < variant < runtime、parameters は deep merge、
+  globals は軸（theme / width / locale）を含めて合成し、decorator を適用した render を返す。
+- `src/stories/previewEvents.ts`: `onStoryRender` / `onGetStoryContext` の購読と
+  `awaitStoryVisible(storyId, { timeoutMs })`。可視状態はセル描画時に
+  `src/shell/StoryRenderReporter.tsx` から通知し、timeout で false を返す
+  （Promise は待ち続けない）。
+- `src/stories/previewRuntime.ts`: `setStories` は登録済み story を差し替え、
+  `getStoryContext` は代表 variant（先頭）の context を matrix と同じ合成経路で返して
+  `onGetStoryContext` を呼ぶ。
+- `src/stories/previewApi.ts` から preview API の残りを再 export し、App が
+  `window.__scPreviewApi` / `__scStories` / `__scComposeStories` を公開する。
+- `scripts/verify-preview-api.mjs` と unit 1 スイート（2 tests）を追加した。
+  モバイル幅（375×740）では横スクロールが出ないこと、ショートカット一覧が viewport 内に
+  収まることを確認する。
+
+検証:
+
+| ゲート | 結果 |
+|---|---|
+| `verify:preview-api` | ok（27 stories compose、`getStoryContext` id/theme、hooks、setStories 維持、375×740 scrollWidth 375、dialog 327×282、0 error / 0 4xx） |
+| typecheck / build / test | typecheck 0 / build 0 / unit 98 / contract 30 tools protocol 2 / lint 31 files |
+| `verify:*` スイート | 28/28 EXIT 0 |
+| `verify:kpi` | fail（VRT 中央値 11,564 ms、DOM 中央値 56.1 fps、heap 66→83 MB。baseline/HMR/frames pass、load 6.7→4.31/10 quiet。閾値据え置き） |
+
+テスト是正の根拠（製品側の挙動は緩めていない）:
+
+- CSF の variant id は export 名（`Secondary`）で、index id だけが slug 化される
+  （`csf-status-badge--secondary`）。composeStories の key と setFocus は export 名を使う。
+  これは Storybook の CSF の実挙動に合わせた期待値で、製品の id 規則は変えていない。
+- モバイル幅のショートカット確認は、一覧の先頭 story が input を autofocus するため、
+  入力中のキー抑止（製品仕様）に当たる。実キー `Escape` で入力を解除してから `?` を押した。
+  抑止条件そのものは変えていない。
+- ショートカット一覧はウィンドウへの合成 KeyboardEvent ではなく、実キー入力
+  （`page.keyboard.press('?')`）で開き、ダイアログの実寸（left / top / right / bottom）が
+  viewport 内かで判定した。製品のキーボード処理を緩めていない。
+- `setStories` の検証は同じ story 一覧を再設定し、インスタンス数が変わらないことで
+  identity を確認した。再描画の有無を判定から外していない。
+
+証跡: `../GPUStory-verify/phase10/`（preview-api.png、mobile.png、preview-api.json、
+gates.log、unit.log、suites.log、kpi10.log、kpi-verify.json、kpi-vrt-panel.png、
+kpi-1000-stress.png、kpi-3000-stress.png）。

@@ -50,7 +50,9 @@ import { filterInstances } from './matrix/filter';
 import type { StoryContext, StoryInstance, Theme } from './stories/types';
 import { previewAnnotations } from './stories/previewConfig';
 import { mergePreviewAnnotations } from './stories/previewAnnotations';
-import { getProjectAnnotations, subscribeProjectAnnotations, subscribeAddons, getAddonRevision, addons as registeredAddons } from './stories/previewApi';
+import { getProjectAnnotations, subscribeProjectAnnotations, subscribeAddons, getAddonRevision, addons as registeredAddons, setStories, getStoryContext, onStoryRender, onGetStoryContext, awaitStoryVisible, isStoryVisible } from './stories/previewApi';
+import { composeStories } from './stories/portable';
+import { StoryRenderReporter } from './shell/StoryRenderReporter';
 import { addonPreviewAnnotations, getAddonSnapshot, isAddonTabId } from './stories/addons';
 import { setManagerActions, setManagerState } from './stories/addonHooks';
 import { buildStoryIndex, findIndexEntry, type StoryIndexEntry } from './stories/storyIndex';
@@ -192,6 +194,7 @@ const NodeView = memo(function NodeView({
           variantId={inst.variantId}
           storyKey={inst.storyKey}
         >
+          <StoryRenderReporter context={context} />
           {hasLifecycle(inst) ? (
             <StoryLifecycleCell inst={inst} context={context} />
           ) : (
@@ -693,6 +696,9 @@ export function App() {
   useEffect(() => {
     const w = window as unknown as Record<string, unknown>;
     w.__scIndex = storyIndex;
+    w.__scPreviewApi = { setStories, getStoryContext, onStoryRender, onGetStoryContext, awaitStoryVisible, isStoryVisible };
+    w.__scStories = registry.stories;
+    w.__scComposeStories = composeStories;
     w.__scRefs = refEntries;
     w.__scRefErrors = refErrors;
     w.__scGetStoryHrefs = getStoryHrefs;

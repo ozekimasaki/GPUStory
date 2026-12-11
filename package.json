@@ -58,7 +58,8 @@
     "verify:export-snapshot": "node scripts/run-ego.mjs scripts/verify-export-snapshot.mjs",
     "build:storybook": "node cli/build-storybook.mjs",
     "verify:build": "node scripts/run-ego.mjs scripts/verify-build.mjs",
-    "verify:refs": "node scripts/run-ego.mjs scripts/verify-refs.mjs"
+    "verify:refs": "node scripts/run-ego.mjs scripts/verify-refs.mjs",
+    "verify:preview-api": "node scripts/run-ego.mjs scripts/verify-preview-api.mjs"
   },
   "dependencies": {
     "@mdx-js/mdx": "^3.1.1",

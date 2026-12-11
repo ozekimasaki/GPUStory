@@ -1448,6 +1448,31 @@ KPI は **fail**（VRT 中央値 12,245 ms、DOM 中央値 57.8 fps、filmstrip 
 baseline HTTP / HMR / filmstrip frames は pass。開始時 load 5.4/10、終了時 5.94/10 で quiet 判定。
 閾値と製品挙動は据え置き）。証拠は `../GPUStory-verify/phase9/`。
 
+## Storybook v8 パリティ（Phase 10: portable stories と preview API）
+
+Phase 10 は portable stories と preview API を実装する。
+
+- `composeStory` / `composeStories`（`src/stories/portable.ts`）は meta と variant から
+  args（argType default < preview < meta < variant < runtime）・parameters（deep merge）・
+  globals（theme / width / locale の軸を含む）を合成し、decorator を適用した render と
+  StoryContext を返す。`window.__scComposeStories` として公開する。
+- preview API に `setStories` / `getStoryContext` を追加した。後者は先頭 variant を
+  matrix と同じ経路（expandVariant + preview annotations）で展開し、`onGetStoryContext`
+  フックを通して context を返す。
+- `onStoryRender` / `awaitStoryVisible` は描画セルからの通知（`StoryRenderReporter`）で
+  story の可視を記録し、未描画なら timeout で false を返す（Promise を残さない）。
+  `window.__scPreviewApi` に一式を公開する。
+- `verify:preview-api` と unit 2 tests を追加し、375×740 で横スクロールが出ないこと、
+  ショートカット一覧が viewport 内に収まることを確認する。
+
+検証（2026-12-11・ego lite）: `verify:preview-api` 合格（27 stories の compose、secondary の
+id / args / theme、`getStoryContext` の id と theme、`onGetStoryContext`、focus 変更での
+`onStoryRender`、`setStories` 再設定でインスタンス数維持、375×740 で scrollWidth 375、
+ダイアログ 327×282 が viewport 内、console error 0 / 4xx 0）。`verify:*` 28 スイートと
+unit 98 tests も合格。KPI は **fail**（VRT 中央値 11,564 ms、DOM 中央値 56.1 fps、
+filmstrip heap +17 MB。baseline / HMR / frames は pass。開始時 load 6.7/10、終了時 4.31/10 で
+quiet 判定。閾値と製品挙動は据え置き）。証拠は `../GPUStory-verify/phase10/`。
+
 ## 既知の制約
 
 外部要因または上流の挙動によるもので、このリポジトリの実装では解消できないもの。
