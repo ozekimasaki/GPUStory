@@ -1221,6 +1221,29 @@ VRT は 4 回とも 10 秒未満で、項目 7 の完了条件を満たした。
 - snapshot は live で描画できた variant だけを保存する。animated variant のようにページ側にセルが無いものは保存対象外で、live export の notes に「セルが描画されていません」と出る
 - KPI の DOM 60fps は、実行中の対象外プロセス負荷までは `inconclusive` に反映しない（判定は開始時の load のみ）。負荷が高い環境では再実行が必要
 
+## Storybook v8 パリティ（Phase 1: story model foundation）
+
+Storybook v8 本家のコア機能は `docs/plans/2026-12-11-storybook-parity.md` に 50 項目で棚卸しし、
+依存順の Phase 1–10 に分けた。Phase 1 は表示モデルの土台を実装する。
+
+- `.storybook/preview.tsx` の preview 注釈（args / argTypes / parameters / globals / globalTypes /
+  initialGlobals / decorators / loaders / play / lifecycle）を読み込み、meta / variant と深いマージで合成する。
+- 合成順は parameters が preview < meta < variant、args が argTypes 既定値 < preview < meta <
+  variant < runtime、globals が globalTypes 既定値 < initialGlobals < preview < runtime < meta <
+  variant。theme / width / locale の軸は最後に強制する。
+- `useArgs` / `useGlobals` / `useParameter` / `useStoryContext` と `storybook/preview-api` の最小互換。
+  runtime store は `useSyncExternalStore` で、更新は即時に再描画と URL に反映する。
+- story index（`slug(title)--slug(variant)`）と URL `path` / `args` / `globals`。deep link は一致する
+  story だけを表示し、不明な path は警告して全体表示に戻す。
+- CSF / native / generated JSON / AI extra の全経路を同じ合成規則と decorator 適用に統一した。
+  decorator は preview → meta → variant の順に外側から適用する。
+
+検証（2026-12-11・ego lite）: `verify:storybook` 合格（deep link 4 インスタンス、args の DOM 反映、
+globals の URL 優先、再読込後の initialGlobals、runtime counter の setArgs と click、CSF 40 インスタンス /
+16 decorator、index 86 件一意、console error 0 / 4xx 0）。既存の `verify:csf` 40 / 16、
+`verify:locale` 16 / 44、`verify:*` 一式、KPI 6 ゲート（VRT 中央値 9,626 ms / DOM 66.0 fps）も合格。
+証拠は `../GPUStory-verify/phase1/`。
+
 ## 既知の制約
 
 外部要因または上流の挙動によるもので、このリポジトリの実装では解消できないもの。

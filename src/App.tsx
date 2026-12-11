@@ -38,7 +38,14 @@ import { makeStressStory } from './stories/stress';
 import { expandStories } from './matrix/expand';
 import { layoutMatrix } from './matrix/layout';
 import { filterInstances } from './matrix/filter';
-import type { StoryInstance, Theme } from './stories/types';
+import type { StoryContext, StoryInstance, Theme } from './stories/types';
+import { previewAnnotations } from './stories/previewConfig';
+import { mergePreviewAnnotations } from './stories/previewAnnotations';
+import { getProjectAnnotations, subscribeProjectAnnotations } from './stories/previewApi';
+import { buildStoryIndex, findIndexEntry } from './stories/storyIndex';
+import { buildArgsParam, buildGlobalsParam, parseArgsParam, parseGlobalsParam, resolveStoryPath, storyPath } from './stories/urlState';
+import { runtime } from './stories/runtime';
+import { StoryRuntimeProvider } from './stories/runtimeContext';
 import { runBench, type BenchResult } from './measure/bench';
 import { runVrt, type VrtResult } from './measure/vrt';
 import {
@@ -96,6 +103,15 @@ const NodeView = memo(function NodeView({
 }) {
   const theme: Theme = mutation % 2 === 1 ? (inst.theme === 'light' ? 'dark' : 'light') : inst.theme;
   const refCb = useCallback((el: HTMLElement | null) => registerNode(inst.key, el), [inst.key, registerNode]);
+  const context: StoryContext = {
+    ...inst.context,
+    theme,
+    width: inst.width,
+    locale: inst.locale,
+    instanceId: inst.key,
+    mutation,
+    globals: { ...inst.context.globals, theme, width: inst.width, locale: inst.locale },
+  };
   if (!live && placeholder) {
     return (
       <CanvasNode x={rect.x} y={rect.y} width={rect.width} height={rect.height}>
@@ -132,7 +148,17 @@ const NodeView = memo(function NodeView({
           label={inst.label}
           backdrop={inst.backdrop}
         >
-          {inst.render({ theme, width: inst.width, locale: inst.locale, instanceId: inst.key, mutation })}
+          <StoryRuntimeProvider
+            value={{
+              storyKey: inst.storyKey,
+              args: inst.args,
+              globals: context.globals ?? inst.globals,
+              parameters: inst.parameters,
+              context,
+            }}
+          >
+            {inst.render(context)}
+          </StoryRuntimeProvider>
         </StoryFrame>
       </div>
     </CanvasNode>
@@ -142,6 +168,18 @@ const NodeView = memo(function NodeView({
 export function App() {
   const supported = useMemo(() => supportsGpuCanvas(), []);
   const registry = useSyncExternalStore(storyStore.subscribe, storyStore.getSnapshot);
+  const projectAnnotations = useSyncExternalStore(
+    subscribeProjectAnnotations,
+    getProjectAnnotations,
+    getProjectAnnotations,
+  );
+  const preview = useMemo(() => mergePreviewAnnotations(previewAnnotations, projectAnnotations), [projectAnnotations]);
+  const runtimeSnap = useSyncExternalStore(runtime.subscribe, runtime.getSnapshot, runtime.getSnapshot);
+  const storyIndex = useMemo(() => buildStoryIndex(registry.stories), [registry]);
+  const [focus, setFocus] = useState<{ storyId: string; variantId: string } | null>(() => {
+    const entry = resolveStoryPath(buildStoryIndex(registry.stories), params.get('path'));
+    return entry ? { storyId: entry.storyId, variantId: entry.variantId } : null;
+  });
   const includeAnimated = useMemo(() => params.get('animated') === '1', []);
   const [n] = useState(initialN);
   const [cap] = useState(initialCap);
@@ -153,20 +191,70 @@ export function App() {
   });
   const effectiveMode = modeSetting === 'auto' ? (supported ? 'gpu' : 'dom') : modeSetting === 'gpu' && !supported ? 'dom' : modeSetting;
 
-  const baseExpanded = useMemo(() => expandStories(registry.stories, { includeAnimated }), [registry, includeAnimated]);
+  const baseExpanded = useMemo(
+    () => expandStories(registry.stories, { includeAnimated, preview, runtime: runtimeSnap }),
+    [registry, includeAnimated, preview, runtimeSnap],
+  );
   const [extraSpecs, setExtraSpecs] = useState<ExtraInstanceSpec[]>(loadExtraSpecs);
   const expanded = useMemo(() => {
     const base =
       n <= baseExpanded.length
         ? baseExpanded
-        : expandStories([...registry.stories, makeStressStory(n - baseExpanded.length)], { includeAnimated });
+        : expandStories([...registry.stories, makeStressStory(n - baseExpanded.length)], {
+            includeAnimated,
+            preview,
+            runtime: runtimeSnap,
+          });
     if (extraSpecs.length === 0) return base;
-    return [...base, ...expandExtra(extraSpecs, registry.stories, { includeAnimated })];
-  }, [registry, includeAnimated, n, baseExpanded, extraSpecs]);
+    return [
+      ...base,
+      ...expandExtra(extraSpecs, registry.stories, { includeAnimated, preview, runtime: runtimeSnap }),
+    ];
+  }, [registry, includeAnimated, n, baseExpanded, extraSpecs, preview, runtimeSnap]);
   useEffect(() => {
     saveExtraSpecs(extraSpecs);
   }, [extraSpecs]);
-  const filtered = useMemo(() => filterInstances(expanded, query, activeTags), [expanded, query, activeTags]);
+  const pathWarnRef = useRef(false);
+  useEffect(() => {
+    const raw = params.get('path');
+    if (!raw) return;
+    const entry = resolveStoryPath(storyIndex, raw);
+    if (!entry) {
+      if (!pathWarnRef.current) {
+        pathWarnRef.current = true;
+        console.warn(`[storycanvas] unknown story path: ${raw}`);
+      }
+      return;
+    }
+    setFocus((prev) =>
+      prev && prev.storyId === entry.storyId && prev.variantId === entry.variantId
+        ? prev
+        : { storyId: entry.storyId, variantId: entry.variantId },
+    );
+  }, [storyIndex]);
+  const globalsHydratedRef = useRef(false);
+  const argsHydratedRef = useRef(false);
+  useEffect(() => {
+    if (!globalsHydratedRef.current) {
+      globalsHydratedRef.current = true;
+      const globals = parseGlobalsParam(params.get('globals'));
+      if (globals && Object.keys(globals).length > 0) runtime.setGlobals(globals);
+    }
+    if (!focus || argsHydratedRef.current) return;
+    argsHydratedRef.current = true;
+    const args = parseArgsParam(params.get('args'));
+    if (args && Object.keys(args).length > 0) {
+      runtime.hydrate({ args: { [`${focus.storyId}/${focus.variantId}`]: args } });
+    }
+  }, [focus]);
+  const focused = useMemo(
+    () =>
+      focus
+        ? expanded.filter((i) => i.storyId === focus.storyId && i.variantId === focus.variantId)
+        : expanded,
+    [expanded, focus],
+  );
+  const filtered = useMemo(() => filterInstances(focused, query, activeTags), [focused, query, activeTags]);
   const capped = useMemo(() => {
     if (effectiveMode !== 'dom') return { list: filtered, capped: false };
     const sorted = [...filtered].sort((a, b) => Number(a.tags.includes('stress')) - Number(b.tags.includes('stress')));
@@ -425,6 +513,42 @@ export function App() {
   }, [layout]);
 
   useEffect(() => {
+    const w = window as unknown as Record<string, unknown>;
+    w.__scIndex = storyIndex;
+    w.__scStoryModel = registry.stories.map((story) => ({
+      ...summarizeStory(story),
+      args: story.args ?? {},
+      argTypes: story.argTypes ?? {},
+      parameters: story.parameters ?? {},
+      globals: story.globals ?? {},
+      decoratorCount: story.decorators?.length ?? 0,
+    }));
+    w.__scPreview = {
+      annotations: preview,
+      initialGlobals: preview.initialGlobals ?? {},
+      globalTypes: preview.globalTypes ?? {},
+      parameters: preview.parameters ?? {},
+    };
+  }, [storyIndex, preview, registry]);
+
+  useEffect(() => {
+    const w = window as unknown as Record<string, unknown>;
+    w.__scRuntime = {
+      snapshot: runtimeSnap,
+      setArgs: runtime.setArgs,
+      resetArgs: runtime.resetArgs,
+      setGlobals: runtime.setGlobals,
+      resetGlobals: runtime.resetGlobals,
+      hydrate: runtime.hydrate,
+      focus,
+      setFocus: (storyId: string, variantId: string) => setFocus({ storyId, variantId }),
+      clearFocus: () => setFocus(null),
+    };
+    w.__scFocus = focus;
+    w.__scStoryContext = (key: string) => expanded.find((inst) => inst.storyKey === key)?.context ?? null;
+  }, [runtimeSnap, focus, expanded]);
+
+  useEffect(() => {
     setSelection([]);
     setDrillPath([]);
     editorApiRef.current?.clear();
@@ -658,6 +782,10 @@ export function App() {
   useEffect(() => {
     const url = new URL(location.href);
     const set = (k: string, v: string) => (v ? url.searchParams.set(k, v) : url.searchParams.delete(k));
+    const pathEntry = focus ? findIndexEntry(storyIndex, focus.storyId, focus.variantId) : null;
+    set('path', pathEntry ? storyPath(pathEntry) : '');
+    set('args', focus ? buildArgsParam(focused[0]?.args ?? {}) : '');
+    set('globals', buildGlobalsParam(runtimeSnap.globals));
     set('q', query);
     set('tags', activeTags.join(','));
     set('mode', modeSetting === 'auto' ? '' : modeSetting);
@@ -668,7 +796,21 @@ export function App() {
     set('edit', editOn ? '1' : '');
     set('snap', snapOn ? '' : '0');
     history.replaceState(null, '', url);
-  }, [query, activeTags, modeSetting, n, cap, includeAnimated, lodOn, editOn, snapOn]);
+  }, [
+    query,
+    activeTags,
+    modeSetting,
+    n,
+    cap,
+    includeAnimated,
+    lodOn,
+    editOn,
+    snapOn,
+    focus,
+    storyIndex,
+    focused,
+    runtimeSnap,
+  ]);
 
   const onResetEdits = useCallback(() => {
     if (!resetArmed) {
@@ -756,7 +898,7 @@ export function App() {
     const snap = loadSessionSnapshot(registry.stories.map((s) => s.id), viewSignature());
     if (!snap) return;
     // URL が明示しているフィルタを優先する。
-    if (!params.get('q') && !params.get('tags')) {
+    if (!params.get('q') && !params.get('tags') && !params.get('path')) {
       setQuery(snap.query);
       setActiveTags(snap.tags);
     }
@@ -948,6 +1090,10 @@ export function App() {
           setSelection([]);
           return;
         }
+        if (focus) {
+          setFocus(null);
+          return;
+        }
         setQuery('');
         setActiveTags([]);
         searchRef.current?.blur();
@@ -967,7 +1113,7 @@ export function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [fit, selection, drillPath, editOn]);
+  }, [fit, selection, drillPath, editOn, focus]);
 
   const autoRef = useRef(false);
   useEffect(() => {
@@ -1061,7 +1207,15 @@ export function App() {
           ))}
         </CanvasStage>
       </div>
-      {filtered.length === 0 && <EmptyState onClear={() => { setQuery(''); setActiveTags([]); }} />}
+      {filtered.length === 0 && (
+        <EmptyState
+          onClear={() => {
+            setQuery('');
+            setActiveTags([]);
+            setFocus(null);
+          }}
+        />
+      )}
       <StatusBar
         stats={stats}
         heapMB={heap}

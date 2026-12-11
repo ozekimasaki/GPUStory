@@ -9,6 +9,10 @@ const meta = {
   component: Button,
   tags: ['csf-demo'],
   args: { variant: 'glass' },
+  argTypes: {
+    variant: { control: 'select', options: ['glass', 'filled'] },
+    children: { control: 'text' },
+  },
   decorators: [
     (Story: () => ReactNode) => (
       <div

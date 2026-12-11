@@ -39,6 +39,7 @@
     "verify:kpi": "node scripts/run-ego.mjs scripts/verify-kpi.mjs",
     "verify:csf": "node scripts/run-ego.mjs scripts/verify-csf.mjs",
     "verify:locale": "node scripts/run-ego.mjs scripts/verify-locale.mjs",
+    "verify:storybook": "node scripts/run-ego.mjs scripts/verify-storybook-model.mjs",
     "verify:export": "node scripts/verify-export.mjs",
     "verify:export-ui": "node scripts/run-ego.mjs scripts/verify-export-ui.mjs",
     "verify:dynamic": "node scripts/run-ego.mjs scripts/verify-dynamic.mjs",

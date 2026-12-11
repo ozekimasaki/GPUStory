@@ -1,0 +1,441 @@
+# Storybook v8 コア機能パリティ計画
+
+対象: GPUStory / StoryCanvas。基準は Storybook 8 系の公式ドキュメントが扱うコア機能。
+現状のコードは `main`（`186d4a9`、2026-12-11）を起点にする。
+
+この文書は「何をどこまで実装するか」と「実装しない理由」を分けて記録する。
+回避策を実装済みと書かない。ブラウザ専用機能を Node で動かしたことにもしない。
+
+---
+
+## 0. 基準リスト（Storybook v8 の棚卸し）
+
+Storybook 本体の機能を、このリポジトリで意味を持つ単位に分解した。丸数字は後述のギャップ表の行番号。
+
+### 0.1 ストーリー記述
+
+1. CSF 1/2/3。default export の meta、named export の story。CSF2 の関数 export とプロパティ付与。CSF3 のオブジェクト story。
+2. meta: `title` / `component` / `args` / `argTypes` / `parameters` / `decorators` / `tags` / `globals` / `loaders` / `play` / `render` / `beforeEach` / `afterEach` / `includeStories` / `excludeStories` / `subcomponents`。
+3. story: 上記に加えて `name` / `storyName`。表示名と story id の分離。
+4. `render` の引数は args。`component` への args 展開。meta と story の優先順位。
+5. ストーリー名の startCase、階層 title（`A/B/C`）、story id（`a-b-c--story`）。
+6. `parameters` の preview → meta → story のマージ。
+7. `decorators` の preview → meta → story の順序。`(Story, context)`。`makeDecorator`。
+8. `args` の継承と実行時更新（`updateArgs` / `resetArgs`）。
+9. `argTypes` と Controls。control 種別、options、labels、defaultValue、description、name、type、table、if、mapping、条件表示。
+10. `globals` と `globalTypes`。初期値、toolbar、動的 title、items、`useGlobals`、URL。
+11. `loaders`。描画前の非同期取得、`loaded` を context に渡す。
+12. `play`。`storybook/test` の `within` / `userEvent` / `expect` / `step` / `waitFor`。Interactions パネル。
+13. `beforeEach` / `afterEach`。マウント・アンマウントのライフサイクル。
+14. `tags`。`autodocs` / `test` / `dev` / 独自 tag。index とフィルタ。
+15. `subcomponents`（複合コンポーネントの Controls 補助）。
+
+### 0.2 設定とプレビュー
+
+16. `.storybook/main.ts`。`stories` glob、`addons`、`framework`、`docs`、`staticDirs`、`features`、`core`、`typescript`、`env`、`previewAnnotations`、`refs`。
+17. `.storybook/preview.tsx`。`decorators` / `parameters` / `globalTypes` / `initialGlobals` / `loaders` / `beforeEach` / `afterEach` / `args` / `argTypes` / `tags`。
+18. preview API。`setStories` / `getStoryContext` / `onStoryRender` / `onGetStoryContext` / `awaitStoryVisible` / channel / hooks。
+19. Portable stories。`composeStories` / `composeStory` / `setProjectAnnotations`。
+20. `storybook/test`。テスト用の再 export と play 連携。
+
+### 0.3 UI とツール
+
+21. サイドバー。階層ツリー、検索、tag フィルタ、ソート、折りたたみ、最近見たもの、root 表示。
+22. フォーカス表示。1 story を中央に表示し、URL と連動。
+23. ツールバー。zoom、fullscreen、copy link、eject、remount、背景、viewport、globals、addon tools。
+24. Controls パネル。args 編集、reset、no-controls 表示。
+25. Actions パネル。`fn()` / spy / `argTypesRegex` / `parameters.actions`。
+26. Interactions パネル。play の step、ログ、失敗表示。
+27. Docs パネル。Autodocs、DocsPage、Doc blocks、MDX、Source、Controls、Stories、Canvas、Description、ColorPalette、IconGallery など。
+28. アドオンパネル。複数パネル、bottom/right、選択、高さ。
+29. Viewport。プリセット、rotate、responsive、defaultViewport、無効化。
+30. Backgrounds。色・画像・grid、default、story 単位の上書き、無効化。
+31. Measure & outline。要素の寸法表示、全要素のアウトライン。
+32. UI テーマ。manager theme、brand、色、typography、story 側の theme global。
+33. Highlight。対象要素のハイライト。
+34. キーボードショートカット。検索、パネル、前後 story、fullscreen、ショートカット一覧。
+35. モバイル/レスポンシブな manager レイアウト。
+
+### 0.4 アクセシビリティとテスト
+
+36. a11y。axe-core、違反一覧、該当要素のハイライト、`parameters.a11y`、manual、test 連携。
+37. テスト連携。test-runner / Vitest / play / a11y / coverage。
+38. ビジュアルテストとの接続（Chromatic など外部サービスは対象外。ローカル VRT は既存）。
+
+### 0.5 URL・索引・配布
+
+39. story index。`index.json` / `stories.json`、`type: story|docs`、tags、importPath。
+40. URL 状態。`path=/story/<id>`、`path=/docs/<id>`、`args=`、`globals=`、`viewMode`、`panel`、`full`、`nav`、`addons`。
+41. deep link / copy link / 外部から特定 story を開く。
+42. 静的ビルド。`storybook build`、manager + preview、base path、`--docs`、`--test`、`--output-dir`、`staticDirs`。
+43. Composition / refs。複数 Storybook の合成、`getStoryHrefs`。
+44. CLI。`init` / `dev` / `build` / `upgrade` / `automigrate` / `doctor` / `sandbox` / `link`。
+45. HMR。story 変更、args/globals の保持、docs の更新。
+46. builder。Vite / Webpack、`viteFinal`、alias、env。
+47. framework renderer。React / Vue / Angular / Svelte / Web Components / Preact / HTML。
+48. addon API。`addons.register` / `add` / `getChannel`、`types.PANEL` / `TOOL` / `PREVIEW`、`addPanel` / `addToolbar` / `addDecorator` / `addParameters`、`setConfig`、hooks、channel events。
+49. addon preset。`preset.js`、`managerEntries`、`previewAnnotations`、`viteFinal`、`webpack`。
+50. telemetry / crash report / env / feature flags。
+
+外部 SaaS（Chromatic）と Storybook の配布物そのもの（manager の npm パッケージ）は基準に含めない。
+「機能」ではなく運用・配布物だからである。ローカルの静的配布と API 互換は含める。
+
+---
+
+## 1. 現状とのギャップ
+
+凡例: ○ = 同等に使える、△ = 一部だけ/別方式、× = 無い。
+「P1後」はこの計画の Phase 1 完了時点の見込み。
+
+| # | 機能 | 現状 | 判定 | 根拠・差分 |
+|---|---|---|---|---|
+| 1 | CSF1/2/3 | CSF3 オブジェクト、CSF2 関数 export、default meta | ○ | `src/stories/csf.ts`。CSF1 の `storiesOf` は無いが v8 の主経路は CSF2/3 |
+| 2 | meta 注釈 | title/component/args/decorators/tags/parameters/include/exclude | △ | `globals` / `loaders` / `play` / `beforeEach` / `afterEach` / `subcomponents` が未対応。P1 でモデルだけ追加 |
+| 3 | story 注釈 | name/storyName/args/render/decorators/tags/parameters | △ | `globals` / `loaders` / `play` / lifecycle が未対応 |
+| 4 | args 合成 | meta.args + story.args を props に固定 | △ | 実行時更新・URL・argTypes 連動が無い。P1 で runtime と URL を追加 |
+| 5 | 階層 title / id | title から `csf/<slug>` を作る | △ | Storybook の `title--story` id が無い。P1 で index を追加 |
+| 6 | parameters | `parameters.storycanvas` だけ読む | △ | 任意の parameters は保持するが、preview/meta/story の deep merge と参照が無い。P1 で merge |
+| 7 | decorators | meta → story の順で適用 | △ | preview decorator と context の完全形が無い。P1 で preview を追加し、適用を matrix 側へ移動 |
+| 8 | args 実行時更新 | 無し | × | Controls も `useArgs` も無い。P1 で runtime と hooks、P3 で UI |
+| 9 | argTypes / Controls | 無し | × | モデル・UI とも無い。P1 でモデル、P3 で UI |
+| 10 | globals / globalTypes | theme/width/locale を固定供給 | △ | 任意 globals、preview 初期値、URL、toolbar が無い。P1 で初期値と URL、P4 で toolbar |
+| 11 | loaders | 無し | × | P5 |
+| 12 | play / Interactions | 無し | × | P5 |
+| 13 | beforeEach / afterEach | 無し | × | P5 |
+| 14 | tags | CSF tag を matrix フィルタに使用。autodocs/dev/test は捨てる | △ | index の tag、autodocs 判定、test tag が無い。P1 で index、P6 で autodocs |
+| 15 | subcomponents | 無し | × | React の複合 component 用。P6 の docgen/Controls で扱う |
+| 16 | main 設定 | Vite config と独自 loader | × | `.storybook/main.ts` を読まない。P9 で静的ビルド設定として導入 |
+| 17 | preview 設定 | 無し | × | P1 |
+| 18 | preview API | 無し | × | P1 で最小、P10 で完成 |
+| 19 | portable stories | 無し | × | P10 |
+| 20 | storybook/test | 無し | × | P5 |
+| 21 | サイドバー | 無し（横一列ツールバー） | × | P2 |
+| 22 | フォーカス表示 | 無し | × | P2 |
+| 23 | ツールバー | Fit/Edit/Snap/LOD/plugin のみ | △ | zoom/fullscreen/copy/remount 等が無い。P2/P4 |
+| 24 | Controls パネル | 無し | × | P3 |
+| 25 | Actions パネル | 無し | × | P3 |
+| 26 | Interactions パネル | 無し | × | P5 |
+| 27 | Docs / Autodocs / MDX | README と description のみ | × | P6 |
+| 28 | アドオンパネル | 独自 plugin の right/left パネル | △ | Storybook の panel 契約・複数パネル・bottom/right が無い。P7 |
+| 29 | Viewport | width 軸（375/768）のみ | △ | プリセット、rotate、responsive が無い。P4 |
+| 30 | Backgrounds | gradient/image の 2 種 | △ | 任意色・grid・無効化が無い。P4 |
+| 31 | Measure & outline | 無し | × | P4 |
+| 32 | UI テーマ | OS の light/dark のみ | △ | manager theme、brand、docs theme が無い。P4/P6 |
+| 33 | Highlight | 無し | × | P7（addon API 上） |
+| 34 | ショートカット | `/ f e s Esc` | △ | 前後 story、パネル、fullscreen、一覧が無い。P2/P10 |
+| 35 | モバイル manager | 無し | × | P10 |
+| 36 | a11y | 無し | × | P8 |
+| 37 | テスト連携 | 独自 verify:* / KPI / VRT は有る | △ | Storybook の test-runner / Vitest / play 連携は無い。P5/P10 |
+| 38 | ビジュアルテスト接続 | ローカル VRT / baseline は有る | △ | 外部 SaaS は対象外。P10 で docs 化 |
+| 39 | story index | 内部の `storyStore` のみ | △ | `window.__scIndex` / index.json が無い。P1 で index、P9 で静的 index |
+| 40 | URL 状態 | `q/tags/mode/n/cap/animated/lod/edit/snap` | △ | `path/args/globals/viewMode` が無い。P1 で path/args/globals |
+| 41 | deep link | 検索語と tag のみ | △ | story 指定が無い。P1 で path、P2 でコピー UI |
+| 42 | 静的ビルド | Vite build と JSON static export | △ | Storybook 形式の manager/preview/index.json は無い。P9 |
+| 43 | Composition / refs | 無し | × | P9 |
+| 44 | CLI | `storycanvas` / MCP の独自 CLI | △ | `storybook init/dev/build` 相当は無い。P9 |
+| 45 | HMR | Vite HMR で loader を再評価 | △ | args/globals の保持、docs 更新が無い。P1 で runtime を HMR でも保持、P6 で docs |
+| 46 | builder | Vite のみ | △ | `viteFinal`、alias、env の設定 API が無い。P9 |
+| 47 | framework renderer | React のみ | △ | 他 framework は無い。下記「範囲の境界」参照 |
+| 48 | addon API | 独自 `StorycanvasPlugin` | △ | `addons.register/add/getChannel`、hooks、presets が無い。P7 |
+| 49 | addon preset | 無し | × | P7 |
+| 50 | telemetry / env / flags | 独自 flag と環境変数は有る | △ | Storybook 互換の env / feature flag は無い。P9/P10 |
+
+### 1.1 Phase 1 後に変わる判定
+
+- 2, 3, 4, 6, 7, 10, 17, 18（最小）, 39, 40, 41, 45 は △ または ○ になる。
+- 9 は「モデルだけ ○、UI は ×」のまま。Controls は P3。
+- 8 は runtime と hooks が入るため「UI 以外 ○」になる。
+
+---
+
+## 2. 範囲の境界（技術的に成立しないもの、別方式にするもの）
+
+以下は「実装しない」ではなく、**同じ見た目・同じ名前で成立しない**ため方式を変える。
+回避策を実装済みと書かない。
+
+### 2.1 manager / preview の iframe 分離
+
+Storybook は manager（サイドバー・パネル）と preview（story の iframe）を別ドキュメントに分ける。
+StoryCanvas は gpucanvas の HTML-in-Canvas に live DOM を渡し、同じ document 上で
+`getNodeOf` / `getElementRect` / 編集・ドリル・VRT を行う。story を別 iframe に移すと、
+セル探索・編集・スクリーンショットの座標系が壊れる。
+
+したがって manager 相当の UI と preview 相当の story は同一 document に置き、
+`storybook/preview-api` 互換の in-process API と channel を提供する。
+`iframe.html?id=...` は静的ビルドで同一 SPA の別ルートとして用意するが、
+中身は iframe ではなく同じアプリのフォーカス表示にする。これは「iframe を実装した」とは書かない。
+
+### 2.2 既存 npm addon の無改変実行
+
+Storybook の npm addon は `storybook/manager-api` の内部実装、manager の DOM、
+preview の channel、builder の entry 形式に依存する。StoryCanvas の manager は
+React 19 の単一ツリーで、Storybook の manager bundle を持たない。
+無改変で動かすには Storybook manager 自体を埋め込む必要があり、これは
+Storybook のコピーであって StoryCanvas の機能追加ではない。
+
+代替として、Storybook addon API のうち **意味のある部分集合**（register/add/getChannel、
+panel/toolbar/decorator/parameters、hooks、presets）を互換名で提供する。
+既存 addon の `preset.js` が StoryCanvas 固有の entry を要求する場合は、
+変換が必要であることを明示する。無改変互換は保証しない。
+
+### 2.3 複数 framework の renderer
+
+Storybook の renderer は React/Vue/Svelte/Angular などを別 runtime でマウントする。
+StoryCanvas のセルは React の単一ツリーで、編集・VRT・エクスポートも React DOM を前提にする。
+Vue 等を同じ行列に混在させるには framework ごとの mount/unmount、イベント、
+computed style の取得、HMR を別実装する必要がある。
+
+コアの story モデル（args/argTypes/globals/parameters/decorators/play）は
+framework 非依存にできるが、renderer は React に限定する。他 framework は
+「未実装」と明記し、renderer アダプタの追加余地だけ残す。できたことにしない。
+
+### 2.4 静的ビルドのバイト一致
+
+Storybook の `storybook-static` は manager bundle、iframe.html、index.json を持つ。
+StoryCanvas の HTML-in-Canvas は同一 document の live DOM を必要とするため、
+同じファイル構成・同じ asset 名にはできない。SPA + `index.json` + story/docs ルートを生成し、
+base path と staticDirs を尊重する。manager/iframe のファイル配置が違うことを明記する。
+
+### 2.5 ブラウザ専用機能の Node 側実行
+
+a11y（axe の computed style / layout）、computed style の再計算、実描画は
+ブラウザ無しでは成立しない。Node 側では story index、args/URL の解決、
+MDX/docgen の事前コンパイル、静的 HTML の生成までを行う。
+a11y はアプリ内のブラウザで実行し、Node CLI で「axe を実行した」とは書かない。
+
+### 2.6 addon のサンドボックス
+
+Storybook の addon は sandbox で動かない。manager と同じ権限で JS を実行する。
+StoryCanvas も同じ前提を採る。addon はビルド時に信頼されたコードとして扱い、
+実行時 sandbox を提供したことにはしない。
+
+---
+
+## 3. フェーズ計画（依存順）
+
+各フェーズで egolite の新規 verify、既存 `verify:*`、`typecheck`、`build`、`test`、
+`check:contract`、`lint:test` を通す。MCP の 30 ツールは名前・schema・順序・既定 off を維持し、
+追加する場合だけ末尾に足す。Phase 1 では MCP ツールを追加しない。
+
+### Phase 1: story model foundation
+
+- preview 注釈（`.storybook/preview.tsx`）の読み込みと正規化。
+- `args` / `argTypes` / `parameters` / `globals` / `decorators` の合成。
+- runtime store（args/globals の更新・reset）と `useArgs` / `useGlobals`。
+- story index（`title--variant` id、tags、importPath）と `window.__scIndex`。
+- URL `path` / `args` / `globals` の解析・適用・同期。deep link で行列を絞る。
+- `storybook/preview-api` の最小互換（channel、hooks、setProjectAnnotations）。
+- CSF / native / generated / AI extra の全経路を新しいモデルへ統一。
+- 検証: unit（merge/URL/index）、egolite（deep link、args、globals、argTypes、decorator 16）。
+
+### Phase 2: manager navigation
+
+- サイドバー（階層ツリー、検索、tag、ソート、折りたたみ、最近見たもの）。
+- フォーカス表示、前後移動、remount、copy link、URL 同期。
+- キーボード（`/`、`j/k`、`Enter`、`f`、`Esc`、`?`）。
+- 検証: ツリー件数、deep link、copy link、キーボード、session 復元との競合。
+
+### Phase 3: Controls + Actions
+
+- argTypes から control UI を生成（boolean/number/range/text/select/radio/check/color/date/object/file）。
+- args 編集、reset、no-controls、条件表示（`if`）、`table`。
+- Actions（`fn`、`argTypesRegex`、ログ、クリア）。
+- 検証: 各 control の更新が DOM と URL に反映、reset、action ログ。
+
+### Phase 4: toolbar essentials
+
+- globalTypes / toolbars、viewport プリセットと rotate、背景色・画像・grid、
+  measure、outline、UI theme（system/light/dark）、zoom/fullscreen。
+- 検証: globals の URL 反映、viewport 幅、背景、measure の寸法、outline の有無。
+
+### Phase 5: interactions / lifecycle
+
+- loaders、`loaded`、play、`storybook/test`、step、Interactions パネル、
+  beforeEach/afterEach、マウント/アンマウント。
+- 検証: loader の値が DOM に出る、play の成功/失敗、step ログ、cleanup。
+
+### Phase 6: Docs
+
+- Autodocs、DocsPage、Doc blocks、MDX（`@mdx-js/mdx`）、react-docgen、
+  Source / Controls / Stories / Canvas / Description / ColorPalette / IconGallery。
+- 検証: autodocs ルート、MDX ページ、doc block の出力、source の一致。
+
+### Phase 7: addons API
+
+- `addons.register` / `add` / `getChannel`、panel/toolbar/decorator/parameters、
+  hooks、`setConfig`、channel events、preset 変換。
+- Highlight を addon として実装。
+- 検証: 独自 addon の panel/toolbar/decorator、イベント往復、preset の解決。
+- 注意: 既存 npm addon の無改変互換は 2.2 の通り保証しない。
+
+### Phase 8: a11y
+
+- axe-core をブラウザ内で実行、違反一覧、要素ハイライト、`parameters.a11y`、
+  manual、test tag。
+- 検証: 意図的に違反する story で検出、無違反 story で 0、ハイライト。
+- 注意: Node 単体で axe を実行したとは書かない（2.5）。
+
+### Phase 9: static build / config / CLI
+
+- `.storybook/main.ts`、`stories` glob、`staticDirs`、`viteFinal`、base path。
+- `storybook build` 相当の CLI、`index.json`、story/docs ルート、SPA fallback。
+- Composition / refs、`getStoryHrefs`。
+- 検証: build 成果物の index、base path、deep link、静的配信、no-JS の index.json。
+- 注意: manager/iframe のバイト一致はしない（2.4）。
+
+### Phase 10: preview API / manager parity / hardening
+
+- preview API の残り（setStories/getStoryContext/onStoryRender/awaitStoryVisible）。
+- portable stories（composeStories/composeStory）。
+- ショートカット一覧、モバイル、テスト連携、全体回帰、README。
+- 検証: 全 verify、KPI、preview API のイベント、portable stories の args/globals。
+
+---
+
+## 4. Phase 1 の詳細設計
+
+### 4.1 追加するモジュール
+
+| ファイル | 役割 |
+|---|---|
+| `src/stories/previewAnnotations.ts` | preview 注釈の型、既定値、正規化、合成 |
+| `src/stories/previewConfig.ts` | `.storybook/preview.{ts,tsx}` の glob 読み込み |
+| `src/stories/parameters.ts` | parameters / globals / argTypes の deep merge |
+| `src/stories/argTypes.ts` | argTypes の正規化、args の既定値解決 |
+| `src/stories/runtime.ts` | args / globals の外部 store と操作 API |
+| `src/stories/runtimeContext.tsx` | `StoryRuntimeProvider`、`useArgs`、`useGlobals` |
+| `src/stories/previewApi.ts` | `storybook/preview-api` の最小互換 |
+| `src/stories/urlState.ts` | `path` / `args` / `globals` の解析・生成 |
+| `src/stories/storyIndex.ts` | story index の生成・解決・slug |
+| `src/stories/renderStory.tsx` | args/context/decorator を含む描画の一元化 |
+| `.storybook/preview.tsx` | 既定の preview 注釈（initialGlobals の実証） |
+| `scripts/verify-storybook-model.mjs` | egolite 検証 |
+
+### 4.2 合成規則
+
+- args: `preview.args < meta.args < variant.args(props) < runtime args`。
+- argTypes: `preview.argTypes < meta.argTypes < variant.argTypes`。
+- parameters: `preview.parameters < meta.parameters < variant.parameters` の deep merge。
+  配列と関数は置換。プレーンオブジェクトだけ再帰。
+- globals: `globalTypes.defaultValue / items[0] < preview.initialGlobals < runtime globals
+  < meta.globals < variant.globals`。`theme` / `width` / `locale` は行列の軸を最後に強制する。
+- decorators: `preview.decorators + meta.decorators + variant.decorators` を
+  `reduceRight` で適用。story が最も内側、preview が最も外側。
+- context: `id`（index id）、`storyId`、`variantId`、`name`、`kind`、`args`、`argTypes`、
+  `globals`、`parameters`、`viewMode: 'story'`、`loaded`、既存の `theme/width/locale/instanceId/mutation`。
+- CSF の decorator 適用は `csf.ts` から外し、`expand.ts` / `renderStory.tsx` に寄せる。
+  これにより native / generated / AI extra でも preview decorator が効く。
+
+### 4.3 URL
+
+- `path=/story/<index-id>`。index id は `slug(title)--slug(storyExport)`。
+- 解決順: index id 完全一致 → `<storyId>/<variantId>` → `<storyId>--<variantId>`。
+- `args=key:value;key2:value2`。`!undefined` / `!null` / `!NaN` / `!true` / `!false`、
+  JSON、引用符付き文字列、`key[0]` の配列パスを扱う。`__proto__` 等は拒否。
+- `globals=key:value;...`。args と同じ値文法。
+- deep link は `path` が解決できたときだけ行列を絞る。解決できない path は無視して
+  全件表示し、console warn を出す。
+- URL 同期は `history.replaceState`。既存の `q/tags/mode/...` は維持する。
+- session 復元は `path` があるとき query/tags を上書きしない。
+
+### 4.4 runtime と hooks
+
+- `runtime` は `{ version, args: Map<storyKey, args>, globals }` を持つ外部 store。
+- `setArgs(storyId, variantId, patch)`、`resetArgs(storyId, variantId, names?)`、
+  `setGlobals(patch)`、`resetGlobals(names?)`、`getSnapshot`、`subscribe`。
+- `useArgs()` は provider の storyKey と初期 args を使い、`[args, updateArgs, resetArgs]` を返す。
+- `useGlobals()` は `[globals, updateGlobals, resetGlobals]` を返す。
+- provider は `NodeView` で各セルを包む。story component が hooks を呼べる。
+- `window.__scRuntime` と `window.__scStoryContext(storyKey)` を検証用に公開する。
+
+### 4.5 index と preview API
+
+- `buildStoryIndex(stories)` は variant ごとに 1 entry。
+- `window.__scIndex` と `window.__scStoryModel` を公開。
+- `previewApi.ts` は `addons`（簡易 channel）、`useArgs` / `useGlobals` /
+  `useParameter`、`setProjectAnnotations` を提供する。未実装の composeStories は P10。
+- Vite alias と tsconfig paths で `storybook/preview-api` を解決する。
+
+### 4.6 既存機能への影響
+
+- `verify-csf` の 40 instances / 16 decorator ノードを維持する。
+- `verify-locale` の 16 / 44 instances と ja/en コピーを維持する。
+- AI extra は `expandExtra` でも同じ args/context/decorator 合成を使う。
+- `window.__scLayout` の既存フィールドは消さない。追加だけ。
+- MCP 30 ツールは触らない。
+
+### 4.7 完了条件
+
+- `.storybook/preview.tsx` の `initialGlobals` が context に入る。
+- deep link が一致する story/variant だけを表示し、URL が再読込で再現する。
+- `args` が DOM に反映され、runtime 更新が即時反映され、URL に残る。
+- `globals` が context と `useGlobals` に入り、URL に残る。
+- `argTypes` が context に入る（UI は P3）。
+- preview/meta/story decorators が順序どおり適用される。
+- CSF/native/generated/AI extra の全経路で同じ合成規則。
+- 既存の verify:csf / verify:locale / 全ゲートが通る。
+- egolite 新規 verify が 0 console error / 0 4xx。
+
+### 4.8 リスク
+
+- decorator の適用位置を変えると `verify-csf` の DOM 構造が変わる。wrapper の数と
+  `data-storybook-decorator` の数を明示的に検証する。
+- URL args に React 要素や関数が混ざるとシリアライズできない。URL 生成時は
+  `$$typeof` を持つ値、関数、symbol を落とす。runtime 内では保持する。
+- args の deep merge は配列を置換する。Storybook と同じく、配列を勝手に連結しない。
+- `path` の slug 衝突。index 生成時に `-2` などの suffix を付け、解決は index を正とする。
+- `import.meta.glob` で `.storybook/preview` が無い場合。空の preview に落とす。
+- Node の unit test は `import.meta.glob` を含む module を読めない。純関数を
+  `previewAnnotations.ts` / `parameters.ts` / `urlState.ts` / `storyIndex.ts` に分離する。
+
+---
+
+## 5. 作業規律
+
+- 各 Phase の完了時にコミットする。最後に `main` へ push し、URL とハッシュを報告する。
+- 検証は egolite のみ。Chrome / puppeteer を起動しない。
+- 既存の `verify:*` と KPI を含む全ゲートを回す。KPI はホスト負荷が高いとき
+  `inconclusive` を pass に読み替えない。
+- 30 MCP ツールの名前・schema・順序、既定 off の旗を維持する。追加は末尾だけ。
+- `check:contract`、`lint:test`、`git diff --check`、`npm pack --dry-run` を通す。
+- 生成物・モデル・秘密情報をコミットしない。検証画像はリポジトリ外に置く。
+- 設計判断が必要な穴（ブラウザ専用機能の Node 側対応、addon の境界）は、
+  この文書の 2 章を更新してから実装する。
+
+---
+
+## 6. 実行記録
+
+### Phase 1（2026-12-11）
+
+実装:
+
+- `src/stories/previewAnnotations.ts` / `previewConfig.ts`: `.storybook/preview` の収集・正規化・深いマージ。
+- `src/stories/parameters.ts` / `argTypes.ts`: parameters / argTypes / globals の合成。
+- `src/stories/runtime.ts` / `runtimeContext.tsx`: args・globals の外部 store と React フック。
+- `src/stories/storyIndex.ts` / `urlState.ts`: index id と `path` / `args` / `globals` の解析・生成。
+- `src/stories/renderStory.ts`: preview → meta → variant の decorator 適用を 1 箇所に集約。
+- `src/stories/previewApi.ts`: channel / addons / hooks / project annotations の最小互換。
+- `src/matrix/expand.ts` / `csf.ts` / `ai/extra.ts`: 全 story 経路を新しい合成へ統一。
+- `src/App.tsx`: focus / deep link / URL 同期 / debug ハンドル。
+- `src/stories/demo/runtime.story.tsx`: `useArgs` を通す native 検証 story。
+- `scripts/verify-storybook-model.mjs` / `scripts/unit/story-model.test.mjs`。
+- `.storybook/preview.tsx`、`vite.config.ts` / `tsconfig.json` の `storybook/preview-api` alias。
+
+検証:
+
+| ゲート | 結果 |
+|---|---|
+| `typecheck` / `build` | pass |
+| unit / `check:contract` / `lint:test` | 40 pass / 30 tools protocol 2 / 21 ファイル |
+| `verify:storybook` | pass（deep 4、index 86 一意、decorator 16、runtime args、0 error / 0 4xx） |
+| `verify:csf` | pass（40 インスタンス / 16 decorator） |
+| `verify:locale` | pass（16 ロケール / 44 ボタン、ja/en） |
+| 既存 `verify:*` | pass（authoring のみ連続実行で 1 回 transient、単独 2/2 pass） |
+| `verify:kpi` | pass（VRT 9,626 ms、DOM 66.0 fps、6 ゲート true） |
+| `git diff --check` / `npm pack --dry-run` | pass |
+
+証拠: `../GPUStory-verify/phase1/`（story-model-verify.json、deep-link.png、runtime.png、csf.png、kpi.json）。
+
+残る差分: Phase 2–10。Phase 1 では manager UI、Controls、toolbar、play、Docs、addon 実行、a11y、
+静的 build は未実装（本計画のフェーズ順で追加する）。

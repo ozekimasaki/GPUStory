@@ -1,5 +1,17 @@
 import { createElement, type ComponentType, type ReactNode } from 'react';
-import type { Backdrop, StoryContext, StoryMeta, Theme, VariantSpec } from './types';
+import type {
+  ArgTypes,
+  Backdrop,
+  StoryContext,
+  StoryDecorator,
+  StoryGlobals,
+  StoryLifecycleHook,
+  StoryLoader,
+  StoryMeta,
+  StoryPlayFunction,
+  Theme,
+  VariantSpec,
+} from './types';
 import type { StorySource } from './loader';
 
 type AnyFn = (...args: any[]) => any;
@@ -25,10 +37,16 @@ interface CsfStoryObject {
   name?: string;
   storyName?: string;
   args?: Record<string, unknown>;
-  render?: (args: any, context: any) => ReactNode;
-  decorators?: AnyFn[];
+  argTypes?: ArgTypes;
+  render?: (args: any, context: StoryContext) => ReactNode;
+  decorators?: readonly StoryDecorator[];
   tags?: string[];
   parameters?: CsfModuleParameters;
+  globals?: StoryGlobals;
+  loaders?: readonly StoryLoader[];
+  play?: StoryPlayFunction;
+  beforeEach?: readonly StoryLifecycleHook[];
+  afterEach?: readonly StoryLifecycleHook[];
 }
 
 interface CsfMetaObject extends CsfStoryObject {
@@ -73,7 +91,6 @@ export function csfToMeta(exported: Record<string, unknown>, path: string): Stor
   const title = typeof meta.title === 'string' && meta.title.trim() ? meta.title.trim() : fallbackTitle;
   const metaParams = storycanvasParams(meta.parameters);
   const baseTags = ['csf', ...tagsOf(meta.tags)];
-  const parameters = { ...(meta.parameters ?? {}) };
   const variants: VariantSpec<Record<string, unknown>>[] = [];
 
   for (const [exportName, value] of Object.entries(exported)) {
@@ -90,33 +107,28 @@ export function csfToMeta(exported: Record<string, unknown>, path: string): Stor
     const label = (isFn ? story.storyName : story.name ?? story.storyName) ?? exportName;
     const args = { ...(meta.args ?? {}), ...(story.args ?? {}) };
     const storyParams = storycanvasParams(story.parameters);
-    const storyParameters = { ...parameters, ...(story.parameters ?? {}) };
-    const decorators = [...(meta.decorators ?? []), ...(story.decorators ?? [])];
 
     const render = (props: Record<string, unknown>, ctx: StoryContext): ReactNode => {
-      const csfCtx = {
-        args: props,
-        globals: { theme: ctx.theme, width: ctx.width, locale: ctx.locale },
-        parameters: storyParameters,
-      };
-      const Story = (): ReactNode => {
-        if (story.render) return story.render(props, csfCtx);
-        if (storyFn) return createElement(storyFn as ComponentType<Record<string, unknown>>, props);
-        if (meta.render) return meta.render(props, csfCtx);
-        if (meta.component) return createElement(meta.component, props);
-        return null;
-      };
-      const wrapped = decorators.reduceRight<() => ReactNode>(
-        (inner, dec) => () => dec(() => inner(), csfCtx) as ReactNode,
-        () => createElement(Story),
-      );
-      return createElement(wrapped);
+      if (story.render) return story.render(props, ctx);
+      if (storyFn) return createElement(storyFn as ComponentType<Record<string, unknown>>, props);
+      if (meta.render) return meta.render(props, ctx);
+      if (meta.component) return createElement(meta.component, props);
+      return null;
     };
 
     variants.push({
       id: exportName,
       label,
       props: args,
+      args,
+      argTypes: story.argTypes,
+      parameters: story.parameters,
+      globals: story.globals,
+      decorators: story.decorators,
+      loaders: story.loaders,
+      play: story.play,
+      beforeEach: story.beforeEach,
+      afterEach: story.afterEach,
       tags: tagsOf(story.tags),
       height: storyParams.height,
       animated: storyParams.animated === true,
@@ -147,6 +159,15 @@ export function csfToMeta(exported: Record<string, unknown>, path: string): Stor
     themes: metaParams.themes,
     locales: metaParams.locales,
     backdrop: metaParams.backdrop,
+    args: meta.args,
+    argTypes: meta.argTypes,
+    parameters: meta.parameters,
+    globals: meta.globals,
+    decorators: meta.decorators,
+    loaders: meta.loaders,
+    play: meta.play,
+    beforeEach: meta.beforeEach,
+    afterEach: meta.afterEach,
     description,
     sourcePath: path,
   };

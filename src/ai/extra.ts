@@ -1,5 +1,5 @@
-import { createElement } from 'react';
 import type { ExpandedStory, StoryMeta, Theme } from '../stories/types';
+import { expandVariant, type ExpandOptions } from '../matrix/expand';
 
 export interface ExtraInstanceSpec {
   id: string;
@@ -59,7 +59,7 @@ export function saveExtraSpecs(specs: readonly ExtraInstanceSpec[]): void {
 export function expandExtra(
   specs: readonly ExtraInstanceSpec[],
   stories: readonly StoryMeta[],
-  opts: { includeAnimated?: boolean } = {},
+  opts: ExpandOptions = {},
 ): ExpandedStory[] {
   const out: ExpandedStory[] = [];
   for (const spec of specs) {
@@ -69,25 +69,17 @@ export function expandExtra(
     if (variant.animated && !opts.includeAnimated) continue;
     for (let i = 1; i <= spec.count; i += 1) {
       const variantId = `${variant.id}#${spec.id}-${i}`;
-      out.push({
-        key: `${meta.id}/${variantId}/${spec.theme}/${spec.width}/${spec.locale}`,
-        storyId: meta.id,
-        variantId,
-        theme: spec.theme,
-        width: spec.width,
-        locale: spec.locale,
-        label: `${meta.title} · ${variant.label} · ${spec.theme} · ${spec.width} · ${spec.locale} · AI#${i}`,
-        tags: [...meta.tags, ...(variant.tags ?? []), 'ai'],
-        animated: !!variant.animated,
-        bodyHeight: variant.height ?? meta.heightAt?.[spec.width] ?? meta.height,
-        backdrop: meta.backdrop ?? 'gradient',
-        render: (ctx) =>
-          variant.render
-            ? variant.render(variant.props, ctx)
-            : meta.render
-              ? meta.render(variant.props, ctx)
-              : createElement(meta.component, variant.props),
-      });
+      const item = expandVariant(
+        meta,
+        { ...variant, id: variantId },
+        spec.theme,
+        spec.width,
+        spec.locale,
+        opts,
+      );
+      item.label = `${meta.title} · ${variant.label} · ${spec.theme} · ${spec.width} · ${spec.locale} · AI#${i}`;
+      item.tags = [...item.tags, 'ai'];
+      out.push(item);
     }
   }
   return out;
