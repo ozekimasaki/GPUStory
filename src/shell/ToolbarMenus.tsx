@@ -28,20 +28,24 @@ interface MenuProps {
   label: string;
   icon: ReactNode;
   children: ReactNode;
+  /** アイコンだけの trigger は 36px 幅・32px 高の押しやすい形にする。 */
+  iconOnly?: boolean;
 }
 
 function closeMenu(event: { currentTarget: EventTarget & HTMLElement }): void {
   event.currentTarget.closest('details')?.removeAttribute('open');
 }
 
-function Menu({ id, label, icon, children }: MenuProps) {
+function Menu({ id, label, icon, children, iconOnly = true }: MenuProps) {
   return (
     <details className="sc-menu relative shrink-0">
       <summary
         aria-label={label}
         title={label}
         data-testid={`toolbar-${id}`}
-        className="sc-menu-summary flex h-7 cursor-pointer list-none items-center gap-1 rounded-md border px-2 text-xs font-medium hover:bg-[light-dark(#f4f4f5,#27272a)]"
+        className={`sc-menu-summary flex h-8 shrink-0 cursor-pointer list-none items-center gap-1 rounded-md border text-xs font-medium hover:bg-[light-dark(#f4f4f5,#27272a)] ${
+          iconOnly ? 'w-9 justify-center px-0' : 'px-2'
+        }`}
         style={border}
       >
         {icon}
@@ -49,7 +53,7 @@ function Menu({ id, label, icon, children }: MenuProps) {
       <div
         role="menu"
         aria-label={label}
-        className="absolute left-0 top-8 z-30 min-w-44 rounded-lg border bg-[light-dark(#ffffff,#18181b)] p-1 shadow-xl"
+        className="absolute right-0 top-10 z-30 min-w-44 rounded-lg border bg-[light-dark(#ffffff,#18181b)] p-1 shadow-xl"
         style={border}
       >
         {children}
@@ -80,7 +84,7 @@ function MenuItem({ testId, checked = false, disabled = false, onClick, children
         onClick();
         closeMenu(event);
       }}
-      className="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-xs hover:bg-[light-dark(#f4f4f5,#27272a)] disabled:opacity-40"
+      className="flex min-h-8 w-full items-center gap-2 rounded px-2 py-1 text-left text-xs hover:bg-[light-dark(#f4f4f5,#27272a)] disabled:opacity-40"
     >
       <span className="flex w-3.5 shrink-0 justify-center">
         {checked ? <Check size={12} aria-hidden /> : null}
@@ -197,7 +201,7 @@ export function ToolbarMenus({
         title="Measure"
         data-testid="toolbar-measure"
         onClick={() => onGlobals({ measure: !measure })}
-        className={`flex h-7 shrink-0 items-center rounded-md border px-2 ${
+        className={`flex h-8 w-9 shrink-0 items-center justify-center rounded-md border px-0 ${
           measure
             ? 'bg-[light-dark(#18181b,#fafafa)] text-[light-dark(#fafafa,#18181b)]'
             : 'hover:bg-[light-dark(#f4f4f5,#27272a)]'
@@ -213,7 +217,7 @@ export function ToolbarMenus({
         title="Outline"
         data-testid="toolbar-outline"
         onClick={() => onGlobals({ outline: !outline })}
-        className={`flex h-7 shrink-0 items-center rounded-md border px-2 ${
+        className={`flex h-8 w-9 shrink-0 items-center justify-center rounded-md border px-0 ${
           outline
             ? 'bg-[light-dark(#18181b,#fafafa)] text-[light-dark(#fafafa,#18181b)]'
             : 'hover:bg-[light-dark(#f4f4f5,#27272a)]'
@@ -239,7 +243,7 @@ export function ToolbarMenus({
         </MenuItem>
       </Menu>
 
-      <label className="flex h-7 shrink-0 items-center gap-1 rounded-md border px-1.5 text-xs" style={border}>
+      <label className="flex h-8 shrink-0 items-center gap-1 rounded-md border px-2 text-xs" style={border}>
         <ZoomIn size={13} aria-hidden />
         <span className="sr-only">Zoom</span>
         <select
@@ -247,7 +251,7 @@ export function ToolbarMenus({
           data-testid="toolbar-zoom"
           value={String(Math.round(zoom * 100))}
           onChange={(event) => onZoom(Number(event.target.value) / 100)}
-          className="h-6 bg-transparent text-xs outline-none"
+          className="h-8 bg-transparent text-xs outline-none"
         >
           {ZOOM_LEVELS.map((level) => (
             <option key={level} value={String(Math.round(level * 100))}>
@@ -264,7 +268,7 @@ export function ToolbarMenus({
         title={fullscreen ? 'Exit fullscreen' : 'Fullscreen'}
         data-testid="toolbar-fullscreen"
         onClick={onFullscreen}
-        className="flex h-7 shrink-0 items-center rounded-md border px-2 hover:bg-[light-dark(#f4f4f5,#27272a)]"
+        className="flex h-8 w-9 shrink-0 items-center justify-center rounded-md border px-0 hover:bg-[light-dark(#f4f4f5,#27272a)]"
         style={border}
       >
         {fullscreen ? <Minimize2 size={13} aria-hidden /> : <Maximize2 size={13} aria-hidden />}
@@ -275,6 +279,7 @@ export function ToolbarMenus({
           key={key}
           id={`global-${key}`}
           label={title}
+          iconOnly={false}
           icon={
             <span className="flex items-center gap-1 text-[11px]">
               <span>{title}</span>

@@ -4,7 +4,7 @@ interface EmptyStateProps {
 
 export function EmptyState({ onClear }: EmptyStateProps) {
   return (
-    <div className="pointer-events-none fixed inset-x-0 bottom-8 top-12 z-10 flex items-center justify-center">
+    <div className="pointer-events-none fixed inset-x-0 bottom-8 top-14 z-10 flex items-center justify-center">
       <div
         className="pointer-events-auto flex flex-col items-center gap-3 rounded-xl border px-8 py-6 text-center"
         style={{ background: 'light-dark(#ffffff, #16161a)', borderColor: 'light-dark(#e4e4e7, #2c2c31)' }}

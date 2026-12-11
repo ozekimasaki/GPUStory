@@ -34,6 +34,7 @@ import { StatusBar } from './shell/StatusBar';
 import { EmptyState } from './shell/EmptyState';
 import { Sidebar } from './shell/Sidebar';
 import { FocusBar } from './shell/FocusBar';
+import { useMedia } from './shell/useMedia';
 import { Shortcuts } from './shell/Shortcuts';
 import { PanelDock, type AddonTab } from './shell/PanelDock';
 import { ControlsPanel } from './shell/ControlsPanel';
@@ -258,6 +259,8 @@ export function App() {
   }, []);
   const [sidebarState, setSidebarState] = useState(loadSidebarState);
   const [navOpen, setNavOpen] = useState(() => params.get('nav') !== '0');
+  // 狭い画面ではサイドバーを重ねて表示し、キャンバスを潰さない。
+  const narrow = !useMedia('(min-width: 640px)');
   const [sidebarTag, setSidebarTag] = useState<string | null>(null);
   const [remountEpoch, setRemountEpoch] = useState(0);
   const [copied, setCopied] = useState(false);
@@ -1563,20 +1566,22 @@ export function App() {
             {addonSnapshot.tools.map((tool) => (
               <Fragment key={tool.id}>{tool.render({ active: false })}</Fragment>
             ))}
-            <ToolbarMenus
-              globalTypes={preview.globalTypes ?? {}}
-              globals={runtimeSnap.globals}
-              initialGlobals={preview.initialGlobals}
-              parameters={preview.parameters}
-              onGlobals={runtime.setGlobals}
-              uiTheme={uiTheme}
-              onUiTheme={setUiTheme}
-              zoom={zoom}
-              onZoom={setZoom}
-              fullscreen={fullscreen}
-              onFullscreen={toggleFullscreen}
-            />
           </>
+        }
+        view={
+          <ToolbarMenus
+            globalTypes={preview.globalTypes ?? {}}
+            globals={runtimeSnap.globals}
+            initialGlobals={preview.initialGlobals}
+            parameters={preview.parameters}
+            onGlobals={runtime.setGlobals}
+            uiTheme={uiTheme}
+            onUiTheme={setUiTheme}
+            zoom={zoom}
+            onZoom={setZoom}
+            fullscreen={fullscreen}
+            onFullscreen={toggleFullscreen}
+          />
         }
       />
       {navOpen && (
@@ -1599,8 +1604,8 @@ export function App() {
         />
       )}
       <div
-        className="fixed bottom-8 top-12 flex flex-col"
-        style={{ left: navOpen ? 260 : 0, right: 0 }}
+        className="fixed bottom-8 top-14 flex flex-col"
+        style={{ left: navOpen && !narrow ? 260 : 0, right: 0 }}
       >
         {focusEntry && (
           <FocusBar

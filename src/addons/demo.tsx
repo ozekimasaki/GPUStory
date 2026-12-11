@@ -43,8 +43,7 @@ function DemoTool() {
       type="button"
       data-testid="addon-tool-demo"
       onClick={() => emit(DEMO_PING, { from: 'tool' })}
-      className="flex h-7 shrink-0 items-center rounded-md border px-2.5 text-xs font-medium hover:bg-[light-dark(#f4f4f5,#27272a)]"
-      style={{ borderColor: 'light-dark(#e4e4e7,#27272a)' }}
+      className="sc-ctl shrink-0"
     >
       Demo
     </button>
