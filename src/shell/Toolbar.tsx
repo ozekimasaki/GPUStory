@@ -29,6 +29,7 @@ interface ToolbarProps {
   onReset: () => void;
   sidebarOpen: boolean;
   onToggleSidebar: () => void;
+  extra?: ReactNode;
 }
 
 const border = { borderColor: 'light-dark(#e4e4e7,#27272a)' };
@@ -58,6 +59,7 @@ export function Toolbar({
   onReset,
   sidebarOpen,
   onToggleSidebar,
+  extra,
 }: ToolbarProps) {
   const modeButton = (value: ModeSetting, label: string) => (
     <button
@@ -179,6 +181,7 @@ export function Toolbar({
           </Fragment>
         );
       })}
+      {extra}
     </header>
   );
 }

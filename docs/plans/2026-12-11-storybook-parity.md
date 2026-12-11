@@ -545,3 +545,40 @@ manager-nav-verify.json、gates.txt）、KPI は `../GPUStory-verify/kpi-verify.
 
 証跡: `../GPUStory-verify/phase3/`（controls-open.png、controls-edited.png、actions.png、
 deep-link.png、controls-verify.json）。
+
+### Phase 4（2026-12-11）
+
+実装:
+
+- `src/shell/toolbarGlobals.ts`: viewport プリセット（responsive / mobile 375×667 / tablet 768×1024 /
+  desktop 1280×800。回転時は幅と高さを入れ替える）、`backgrounds` global の正規化、
+  `parameters.backgrounds.values` の検証（壊れた値は捨てる）、UI theme と zoom の
+  `localStorage` 永続化。
+- `src/shell/ToolbarMenus.tsx`: `globalTypes[key].toolbar.items` を汎用メニューとして描画
+  （`title` / `dynamicTitle` / 選択状態。表示値は `initialGlobals` → runtime globals →
+  defaultValue の順で解決）。viewport、背景（色・画像 URL・grid）、measure、outline、
+  UI theme（system / light / dark）、zoom（50〜200%）、fullscreen の各コントロールを追加。
+  `details` / `summary` を使い、キーボードでも開閉できる。
+- `src/shell/StoryFrame.tsx`: viewport による body 寸法の上書き、背景色 / 画像の適用
+  （`default` は従来の backdrop）、grid オーバーレイ、measure の `幅 × 高さ` バッジ、
+  outline の content 配下への適用、zoom の `transform: scale()`。検証用に
+  `data-viewport` / `data-viewport-rotated` / `data-backgrounds` / `data-measure` /
+  `data-outline` / `data-zoom` を付ける。
+- `src/App.tsx`: toolbar の global 変更を runtime へ流し、URL `globals` に上書き分だけ載せる。
+  UI theme は `html.dark` と `color-scheme`、キャンバス背景に反映し、`fullscreenchange` を購読。
+  `window.__scToolbar` に globals / viewport / UI theme / zoom / fullscreen を公開。
+- `src/styles/app.css`: grid、measure バッジ、outline、メニューのスタイル。
+- `scripts/verify-toolbar.mjs` / `scripts/unit/toolbar-globals.test.mjs`、`verify:toolbar` を追加。
+
+検証:
+
+| ゲート | 結果 |
+|---|---|
+| `verify:toolbar` | pass（viewport 4 プリセット + rotate、背景色 / 画像 / grid、measure、outline、UI theme 3 値と `html.dark`、zoom 150%、globals の URL 復元、0 error / 0 4xx。fullscreen はブラウザ権限依存のため API の存在と押下時の例外なしまで） |
+| typecheck / build | pass（bundle 警告のみ） |
+| unit / contract / lint:test | pass（64 tests、30 tools / protocol 2、24 files） |
+| `verify:*` 21 スイート | pass（新規 toolbar と、lod / drill / mcp / capabilities / authoring / eval / csf 44 / locale / storybook / nav / controls / export / export-ui / dynamic / delete / session / export-stale / view-text / export-static / export-snapshot） |
+| `verify:kpi` | **fail**。VRT 中央値 12,923 ms（< 10,000 未達）、DOM 中央値 57.0 fps（>= 60 未達）。開始時 load 3.6〜4.9 / 10 の静穏状態で再測しても同じ。実行中は WindowServer 27〜48%、VCam system extension 15〜29%、Qoder 23〜35%、ego renderer ~105% が併走していた。2026-12-04 の同一スイートは 5.4〜7.2 s / 61.9〜63.1 fps、Phase 2 HEAD の A/B も ~13.7 s で、Phase 3/4 の製品差分ではなくホストの GPU / 画面キャプチャ競合と判断した。閾値・テスト・製品挙動は変更していない |
+
+証跡: `../GPUStory-verify/phase4/`（toolbar-initial.png、viewport-rotate.png、background-grid.png、
+measure-outline.png、toolbar-verify.json、gates.log、kpi4-quiet.log）。

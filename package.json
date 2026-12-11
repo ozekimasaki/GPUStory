@@ -42,6 +42,7 @@
     "verify:storybook": "node scripts/run-ego.mjs scripts/verify-storybook-model.mjs",
     "verify:nav": "node scripts/run-ego.mjs scripts/verify-manager-nav.mjs",
     "verify:controls": "node scripts/run-ego.mjs scripts/verify-controls.mjs",
+    "verify:toolbar": "node scripts/run-ego.mjs scripts/verify-toolbar.mjs",
     "verify:export": "node scripts/verify-export.mjs",
     "verify:export-ui": "node scripts/run-ego.mjs scripts/verify-export-ui.mjs",
     "verify:dynamic": "node scripts/run-ego.mjs scripts/verify-dynamic.mjs",

@@ -28,6 +28,8 @@ import {
 } from './canvas/sessionState';
 import { StoryFrame } from './shell/StoryFrame';
 import { Toolbar, type ModeSetting } from './shell/Toolbar';
+import { ToolbarMenus } from './shell/ToolbarMenus';
+import { readUiTheme, readViewport, readZoom, saveUiTheme, saveZoom, type UiTheme } from './shell/toolbarGlobals';
 import { StatusBar } from './shell/StatusBar';
 import { EmptyState } from './shell/EmptyState';
 import { Sidebar } from './shell/Sidebar';
@@ -106,6 +108,7 @@ const NodeView = memo(function NodeView({
   live,
   placeholder,
   refractionOff,
+  zoom,
   registerNode,
 }: {
   inst: StoryInstance;
@@ -114,6 +117,7 @@ const NodeView = memo(function NodeView({
   live: boolean;
   placeholder: PlaceholderEntry | null;
   refractionOff: boolean;
+  zoom: number;
   registerNode: (key: string, el: HTMLElement | null) => void;
 }) {
   const theme: Theme = mutation % 2 === 1 ? (inst.theme === 'light' ? 'dark' : 'light') : inst.theme;
@@ -162,6 +166,8 @@ const NodeView = memo(function NodeView({
           height={Math.max(0, rect.height - 40)}
           label={inst.label}
           backdrop={inst.backdrop}
+          globals={inst.globals}
+          zoom={zoom}
         >
           <StoryRuntimeProvider
             value={{
@@ -399,6 +405,10 @@ export function App() {
   const [fps, setFps] = useState(0);
   const fpsRef = useRef(0);
   const [systemDark, setSystemDark] = useState(() => matchMedia('(prefers-color-scheme: dark)').matches);
+  const [uiTheme, setUiTheme] = useState<UiTheme>(readUiTheme);
+  const effectiveUiTheme = uiTheme === 'system' ? (systemDark ? 'dark' : 'light') : uiTheme;
+  const [zoom, setZoom] = useState(readZoom);
+  const [fullscreen, setFullscreen] = useState(() => !!document.fullscreenElement);
   const [mutation, setMutation] = useState(0);
   const [busy, setBusy] = useState(false);
   const [selection, setSelection] = useState<Layer[]>([]);
@@ -614,7 +624,15 @@ export function App() {
     };
     w.__scFocus = focus;
     w.__scStoryContext = (key: string) => expanded.find((inst) => inst.storyKey === key)?.context ?? null;
-  }, [runtimeSnap, focus, expanded]);
+    w.__scToolbar = {
+      globals: runtimeSnap.globals,
+      viewport: readViewport(runtimeSnap.globals),
+      uiTheme,
+      effectiveUiTheme,
+      zoom,
+      fullscreen,
+    };
+  }, [runtimeSnap, focus, expanded, uiTheme, effectiveUiTheme, zoom, fullscreen]);
 
   useEffect(() => {
     setSelection([]);
@@ -696,6 +714,31 @@ export function App() {
     const onChange = (e: MediaQueryListEvent) => setSystemDark(e.matches);
     mq.addEventListener('change', onChange);
     return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    root.classList.toggle('dark', effectiveUiTheme === 'dark');
+    root.style.colorScheme = effectiveUiTheme;
+    saveUiTheme(uiTheme);
+  }, [uiTheme, effectiveUiTheme]);
+
+  useEffect(() => {
+    saveZoom(zoom);
+  }, [zoom]);
+
+  useEffect(() => {
+    const onChange = () => setFullscreen(!!document.fullscreenElement);
+    document.addEventListener('fullscreenchange', onChange);
+    return () => document.removeEventListener('fullscreenchange', onChange);
+  }, []);
+
+  const toggleFullscreen = useCallback(() => {
+    if (document.fullscreenElement) {
+      void document.exitFullscreen().catch(() => {});
+      return;
+    }
+    void document.documentElement.requestFullscreen?.().catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -1396,6 +1439,21 @@ export function App() {
         onReset={onResetEdits}
         sidebarOpen={navOpen}
         onToggleSidebar={() => setNavOpen((open) => !open)}
+        extra={
+          <ToolbarMenus
+            globalTypes={preview.globalTypes ?? {}}
+            globals={runtimeSnap.globals}
+            initialGlobals={preview.initialGlobals}
+            parameters={preview.parameters}
+            onGlobals={runtime.setGlobals}
+            uiTheme={uiTheme}
+            onUiTheme={setUiTheme}
+            zoom={zoom}
+            onZoom={setZoom}
+            fullscreen={fullscreen}
+            onFullscreen={toggleFullscreen}
+          />
+        }
       />
       {navOpen && (
         <Sidebar
@@ -1440,7 +1498,7 @@ export function App() {
             key={`${effectiveMode}:${resetEpoch}`}
             mode={effectiveMode}
             initialCamera={cameraRef.current}
-            background={systemDark ? '#09090b' : '#f4f4f5'}
+            background={effectiveUiTheme === 'dark' ? '#09090b' : '#f4f4f5'}
             onReady={handleReady}
           >
             <EditorBridge
@@ -1469,6 +1527,7 @@ export function App() {
                 live={lodSnap.liveKeys.has(inst.key)}
                 placeholder={lodSnap.placeholders.get(inst.key) ?? null}
                 refractionOff={lodSnap.refractionOffKeys.has(inst.key)}
+                zoom={zoom}
                 registerNode={registerNode}
               />
             ))}
