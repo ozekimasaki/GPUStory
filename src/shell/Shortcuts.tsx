@@ -6,6 +6,7 @@ const shortcuts: readonly [string, string][] = [
   ['j / k', '次の story / 前の story'],
   ['Enter', '検索結果の先頭を開く'],
   ['f', '全体をフィット'],
+  ['a', 'Controls / Actions パネル切替'],
   ['e', '編集モード切替'],
   ['s', 'スナップ切替（編集モード中）'],
   ['Esc', '選択・フォーカス・検索を解除'],

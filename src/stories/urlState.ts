@@ -1,5 +1,6 @@
 import type { StoryIndexEntry } from './storyIndex.ts';
 import { isForbiddenKey, isPlainObject } from './parameters.ts';
+import { isoDate } from './controls.ts';
 
 export const AXIS_GLOBALS: readonly string[] = ['theme', 'width', 'locale'];
 
@@ -203,6 +204,10 @@ function serializeValue(value: unknown): string | null {
   if (value === undefined) return '!undefined';
   if (value === null) return '!null';
   if (typeof value === 'number' && Number.isNaN(value)) return '!NaN';
+  if (value instanceof Date) {
+    const day = isoDate(value);
+    return day ? JSON.stringify(day) : null;
+  }
   if (typeof value === 'string') return JSON.stringify(value);
   if (typeof value === 'number' || typeof value === 'boolean') return String(value);
   if (Array.isArray(value) || isPlainObject(value)) {

@@ -42,9 +42,9 @@ export async function run(ego) {
       if (!cond) failures.push(msg);
     };
     // 32 = 2 stories x 8 variants x 2 themes x 2 widths。
-    // locale フェーズで csf/csf-locale-banner（1 variant x 2 themes x 2 widths x 2 locales）が
-    // tags=csf に加わったため合計は 40。
-    need(data.count === 40, `expected 40 instances (32 + locale-banner 8), got ${data.count}`);
+    // locale フェーズの csf/csf-locale-banner（8）と、Controls デモ
+    // （controls-bare 1 + controls-lab 3 = 4）が tags=csf に加わったため合計は 44。
+    need(data.count === 44, `expected 44 instances (32 + locale-banner 8 + controls demo 4), got ${data.count}`);
     need(data.byStory['csf/csf-glass-button'] === 16, `glass-button instances: ${data.byStory['csf/csf-glass-button']}`);
     need(data.byStory['csf/csf-status-badge'] === 16, `status-badge instances: ${data.byStory['csf/csf-status-badge']}`);
     need(data.byStory['csf/csf-locale-banner'] === 8, `locale-banner instances: ${data.byStory['csf/csf-locale-banner']}`);

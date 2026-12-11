@@ -4,6 +4,7 @@ import { mergeArgTypes, mergeParameters, resolveGlobals } from '../stories/param
 import { EMPTY_PREVIEW, type PreviewAnnotations } from '../stories/previewAnnotations.ts';
 import { renderStory } from '../stories/renderStory.ts';
 import { EMPTY_RUNTIME_SNAPSHOT, storyKeyOf, type RuntimeSnapshot } from '../stories/runtime.ts';
+import { wrapActions } from '../stories/actions.ts';
 import { indexIdFor } from '../stories/storyIndex.ts';
 
 export const DEFAULT_WIDTHS = [375, 768];
@@ -37,8 +38,9 @@ export function expandVariant(
   const key = `${meta.id}/${variant.id}/${theme}/${width}/${locale}`;
   const argTypes = mergeArgTypes(preview.argTypes, meta.argTypes, variant.argTypes);
   const variantArgs = (variant.args ?? variant.props ?? {}) as Record<string, unknown>;
-  const args = resolveArgs(argTypes, preview.args, meta.args, variantArgs, runtime.args[storyKey]);
+  const resolvedArgs = resolveArgs(argTypes, preview.args, meta.args, variantArgs, runtime.args[storyKey]);
   const parameters = mergeParameters(preview.parameters, meta.parameters, variant.parameters);
+  const args = wrapActions(resolvedArgs, argTypes, parameters, storyKey);
   const globals = {
     ...resolveGlobals(
       preview.globalTypes,

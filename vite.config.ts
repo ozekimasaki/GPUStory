@@ -9,6 +9,7 @@ export default defineConfig({
   resolve: {
     alias: {
       'storybook/preview-api': fileURLToPath(new URL('./src/stories/previewApi.ts', import.meta.url)),
+      'storybook/test': fileURLToPath(new URL('./src/stories/testApi.ts', import.meta.url)),
     },
   },
   server: { port: 5174, strictPort: true },

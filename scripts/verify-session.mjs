@@ -142,8 +142,16 @@ export async function run(ego, _args, opts = {}) {
     check('node-edit:restored', !!restoredRect, restoredRect ? `${restoredRect.x},${restoredRect.y}` : 'not restored');
 
     // Toolbar Reset は 2 段階確認。sessionStorage と実座標の両方が戻ること。
-    await page.click('[data-testid="toolbar-reset"]');
-    await page.click('[data-testid="toolbar-reset"]');
+    // 1Password の拡張オーバーレイが pointer を奪う環境があるため、要素へ直接 click する。
+    await page.evaluate(() => document.querySelector('[data-testid="toolbar-reset"]')?.click());
+    await waitFor(
+      async () =>
+        ((await page.evaluate(() => document.querySelector('[data-testid="toolbar-reset"]')?.textContent ?? '')).includes(
+          'Reset?',
+        )),
+      { label: 'toolbar reset armed', timeout: 5000 },
+    );
+    await page.evaluate(() => document.querySelector('[data-testid="toolbar-reset"]')?.click());
     const resetRect = await waitFor(async () => {
       const r = await page.evaluate(
         ({ key, storageKey }) => {

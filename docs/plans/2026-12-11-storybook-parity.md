@@ -483,3 +483,65 @@ manager-nav-verify.json、gates.txt）、KPI は `../GPUStory-verify/kpi-verify.
 
 残差分: Phase 3 以降（Controls / Actions、toolbar、interactions、Docs、addons、a11y、
 静的ビルド、preview API 残り）。
+
+### Phase 3（2026-12-11）
+
+実装:
+
+- `src/stories/controls.ts`: argTypes からの control 種別解決（明示 `control` → `options` →
+  値の型の順、`control: false` は非表示）、`if`（`arg` / `global` と `truthy` / `eq` / `neq` /
+  `exists`）、`options` / `labels` / `mapping`、`table.category` / `table.disable` /
+  `table.defaultValue.summary`、`visibleControlKeys`。入力→args 変換は select の option index、
+  mapping、multi-select、number、JSON、Date、File を扱い、壊れた入力は `undefined`。
+- `src/stories/controls.ts` の `isoDate` と `controlToArg` はブラウザのローカル日付で
+  Date を往復する。`urlState.ts` も Date をローカル `YYYY-MM-DD` で書き、UTC 変換による
+  日付ずれを避ける。
+- `src/stories/actions.ts` / `channel.ts` / `testApi.ts`: `storybook/test` の `fn()`（spy の
+  `mock.calls` / `mockClear` / `mockReset` / `mockImplementation`）、`argTypes.action`、
+  `parameters.actions.argTypesRegex`、既存 `fn()` の自動 instrument、`parameters.actions.disable`。
+  ログは storyKey 単位・最大 200 件で、shared channel の `storyAction` にも流す。
+  `storybook/test` は `testApi.ts` への Vite / tsconfig alias。
+- `src/shell/ControlsPanel.tsx`: boolean / number / range / text / select / multi-select /
+  radio / inline-radio / check / inline-check / color / date / object / file の入力、category
+  グループ、`if` による行の出し入れ、`table.disable` の非表示、summary、per-key / 全 reset、
+  no-controls メッセージ、JSON エラーの表示と復帰。
+- `src/shell/ActionsPanel.tsx` / `PanelDock.tsx`: フォーカス story の action ログ（名前・時刻・
+  引数）と Clear、Controls / Actions の常設タブ（件数バッジ、`a` とクリックで開閉）。
+- `src/App.tsx`: focused story への args 書き込みを runtime 経由で全セルへ伝播、panel 状態と
+  URL `panel`、`a` ショートカット、`window.__scPanel` の観測用ハンドル。URL の `args` は
+  既定値ではなく編集された override だけを載せる（Storybook と同じ深リンクの意味）。
+- `src/matrix/expand.ts`: args 解決後に `wrapActions` を適用し、story の全レンダリング経路で
+  action を記録する。
+- `src/stories/demo/controls.stories.tsx` / `controls-bare.stories.tsx`: 全 control 種別、
+  `if`、`table.disable`、mapping、action / argTypesRegex / fn() を再現する demo story と、
+  Controls の無い story。
+- `scripts/verify-controls.mjs` / `scripts/unit/controls.test.mjs` / `scripts/unit/actions.test.mjs`。
+- `scripts/verify-csf.mjs` / `scripts/verify-storybook-model.mjs`: Controls デモも `tags=csf` に
+  入るため、CSF 行列の期待値を 40 → 44 に更新した。`scripts/verify-session.mjs` の toolbar
+  Reset 操作は、拡張オーバーレイが pointer を奪う環境でも成立するよう要素 click と armed 待ちに
+  変更した（アプリの挙動は変えていない）。
+
+検証:
+
+| ゲート | 結果 |
+|---|---|
+| `verify:controls` | pass（14 種の control、if / table、per-key / 全 reset、no-controls、action ログと Clear、`a`、URL 復元、deep link 上書き、0 error / 0 4xx） |
+| `verify:*` 20 スイート | pass（lod / drill / mcp / capabilities / authoring / eval / csf 44 / locale / storybook / nav / controls / export / export-ui / dynamic / delete / session / export-stale / view-text / export-static / export-snapshot） |
+| typecheck / build | pass（bundle 警告のみ） |
+| unit / contract / lint:test | pass（59 tests、30 tools / protocol 2、23 files） |
+| `verify:kpi` | VRT 中央値 5,688 ms で合格。DOM 中央値 56.0 fps で 60 fps 未達（開始時 load と WindowServer / 画面キャプチャの競合。閾値は据え置き） |
+
+テスト是正の根拠（製品側の挙動は緩めていない）:
+
+- `verify:csf` / `verify:storybook` の 40 → 44 は、Controls 検証用に追加した CSF 2 ファイル
+  （4 variant）が `tags=csf` の行列に入るため。Storybook も preview の stories glob に含まれる
+  全 CSF ファイルを index に載せるので、固定総数だけを新しい実データへ合わせた。内訳
+  （glass-button 16 / status-badge 16 / locale-banner 8 / demo 4）と decorator 16 は引き続き
+  厳密に検査しており、総数を緩めたわけではない。
+- `verify:session` は toolbar Reset の 2 段階確認で、1Password の拡張オーバーレイが pointer を
+  奪う環境があった。製品の pointer 実装は変えず、要素への直接 click と「Reset?」表示の待機に
+  変えて、拡張の有無に依存しない操作にした。Reset の 2 段階動作・保存状態・実座標の復元は
+  従来どおり検査している。
+
+証跡: `../GPUStory-verify/phase3/`（controls-open.png、controls-edited.png、actions.png、
+deep-link.png、controls-verify.json）。

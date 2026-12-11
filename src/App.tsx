@@ -33,6 +33,9 @@ import { EmptyState } from './shell/EmptyState';
 import { Sidebar } from './shell/Sidebar';
 import { FocusBar } from './shell/FocusBar';
 import { Shortcuts } from './shell/Shortcuts';
+import { PanelDock, type AddonTab } from './shell/PanelDock';
+import { ControlsPanel } from './shell/ControlsPanel';
+import { ActionsPanel } from './shell/ActionsPanel';
 import { useFilmstrip } from './shell/useFilmstrip';
 import { useProgressiveMount } from './shell/useProgressiveMount';
 import { storyStore } from './stories/store';
@@ -55,6 +58,8 @@ import {
 } from './stories/nav';
 import { buildArgsParam, buildGlobalsParam, parseArgsParam, parseGlobalsParam, resolveStoryPath, storyPath } from './stories/urlState';
 import { runtime } from './stories/runtime';
+import { visibleControlKeys } from './stories/controls';
+import { getActionLog, subscribeActions } from './stories/actions';
 import { StoryRuntimeProvider } from './stories/runtimeContext';
 import { runBench, type BenchResult } from './measure/bench';
 import { runVrt, type VrtResult } from './measure/vrt';
@@ -197,6 +202,11 @@ export function App() {
   const [copied, setCopied] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [panelTab, setPanelTab] = useState<AddonTab>(() => (params.get('panel') === 'actions' ? 'actions' : 'controls'));
+  const [panelOpen, setPanelOpen] = useState(() => {
+    const panel = params.get('panel');
+    return panel === 'controls' || panel === 'actions';
+  });
   const [sidebarFocusSeq, setSidebarFocusSeq] = useState(0);
   const sidebarSearchRef = useRef<HTMLInputElement | null>(null);
   useEffect(() => {
@@ -290,6 +300,20 @@ export function App() {
   const prevEntry = useMemo(() => adjacentEntry(storyIndex, focus, -1), [storyIndex, focus]);
   const nextEntry = useMemo(() => adjacentEntry(storyIndex, focus, 1), [storyIndex, focus]);
   const indexTags = useMemo(() => indexTagList(storyIndex), [storyIndex]);
+  const panelTarget = focusEntry ? (focused[0] ?? null) : null;
+  const controlsCount = useMemo(
+    () => (panelTarget ? visibleControlKeys(panelTarget.argTypes, panelTarget.args, panelTarget.globals).length : 0),
+    [panelTarget],
+  );
+  const actionLog = useSyncExternalStore(subscribeActions, getActionLog, getActionLog);
+  const actionsCount = useMemo(
+    () => (panelTarget ? actionLog.filter((entry) => entry.storyKey === panelTarget.storyKey).length : 0),
+    [actionLog, panelTarget],
+  );
+  const overriddenArgs = useMemo(
+    () => new Set(Object.keys(runtimeSnap.args[panelTarget?.storyKey ?? ''] ?? {})),
+    [runtimeSnap, panelTarget],
+  );
   useEffect(() => {
     if (!focus) return;
     const key = `${focus.storyId}/${focus.variantId}`;
@@ -828,7 +852,9 @@ export function App() {
     const set = (k: string, v: string) => (v ? url.searchParams.set(k, v) : url.searchParams.delete(k));
     const pathEntry = focus ? findIndexEntry(storyIndex, focus.storyId, focus.variantId) : null;
     set('path', pathEntry ? storyPath(pathEntry) : '');
-    set('args', focus ? buildArgsParam(focused[0]?.args ?? {}) : '');
+    // Storybook と同じく、URL には既定値ではなく編集された args だけを載せる。
+    const overrides = focus ? runtimeSnap.args[`${focus.storyId}/${focus.variantId}`] ?? {} : {};
+    set('args', focus ? buildArgsParam(overrides) : '');
     set('globals', buildGlobalsParam(runtimeSnap.globals));
     set('q', query);
     set('tags', activeTags.join(','));
@@ -840,6 +866,7 @@ export function App() {
     set('edit', editOn ? '1' : '');
     set('snap', snapOn ? '' : '0');
     set('nav', navOpen ? '' : '0');
+    set('panel', panelOpen ? panelTab : '');
     history.replaceState(null, '', url);
   }, [
     query,
@@ -852,6 +879,8 @@ export function App() {
     editOn,
     snapOn,
     navOpen,
+    panelOpen,
+    panelTab,
     focus,
     storyIndex,
     focused,
@@ -1057,6 +1086,37 @@ export function App() {
 
   const closeSidebar = useCallback(() => setNavOpen(false), []);
 
+  const setArgValue = useCallback(
+    (key: string, value: unknown) => {
+      if (!focus) return;
+      runtime.setArgs(focus.storyId, focus.variantId, { [key]: value });
+    },
+    [focus],
+  );
+  const resetArgValue = useCallback(
+    (key: string) => {
+      if (!focus) return;
+      runtime.resetArgs(focus.storyId, focus.variantId, [key]);
+    },
+    [focus],
+  );
+  const resetAllArgs = useCallback(() => {
+    if (!focus) return;
+    runtime.resetArgs(focus.storyId, focus.variantId);
+  }, [focus]);
+  const selectAddonTab = useCallback(
+    (next: AddonTab) => {
+      if (panelOpen && panelTab === next) {
+        setPanelOpen(false);
+        return;
+      }
+      setPanelTab(next);
+      setPanelOpen(true);
+    },
+    [panelOpen, panelTab],
+  );
+  const toggleAddonPanel = useCallback(() => setPanelOpen((open) => !open), []);
+
   useEffect(() => {
     const w = window as unknown as Record<string, unknown>;
     w.__scNav = {
@@ -1085,6 +1145,21 @@ export function App() {
     navigateStory,
     remountEpoch,
   ]);
+
+  useEffect(() => {
+    const w = window as unknown as Record<string, unknown>;
+    w.__scPanel = {
+      open: panelOpen,
+      tab: panelTab,
+      storyKey: panelTarget?.storyKey ?? null,
+      controls: panelTarget ? visibleControlKeys(panelTarget.argTypes, panelTarget.args, panelTarget.globals) : [],
+      overridden: [...overriddenArgs],
+      actions: actionsCount,
+      set: setArgValue,
+      resetKey: resetArgValue,
+      reset: resetAllArgs,
+    };
+  }, [panelOpen, panelTab, panelTarget, overriddenArgs, actionsCount, setArgValue, resetArgValue, resetAllArgs]);
 
   const addExtraInstances = useCallback((spec: Omit<ExtraInstanceSpec, 'id' | 'createdAt'>): number => {
     const meta = registryRef.current.stories.find((s) => s.id === spec.storyId);
@@ -1252,6 +1327,9 @@ export function App() {
       } else if (e.key === 'k') {
         e.preventDefault();
         navigateStory(-1);
+      } else if (e.key === 'a') {
+        e.preventDefault();
+        toggleAddonPanel();
       } else if (e.key === 'f') {
         fit();
       } else if (e.key === 'e') {
@@ -1262,7 +1340,7 @@ export function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [fit, selection, drillPath, editOn, focus, shortcutsOpen, navigateStory]);
+  }, [fit, selection, drillPath, editOn, focus, shortcutsOpen, navigateStory, toggleAddonPanel]);
 
   const autoRef = useRef(false);
   useEffect(() => {
@@ -1396,6 +1474,35 @@ export function App() {
             ))}
           </CanvasStage>
         </div>
+        <PanelDock
+          open={panelOpen}
+          tab={panelTab}
+          controlsCount={controlsCount}
+          actionsCount={actionsCount}
+          onSelect={selectAddonTab}
+          onToggle={toggleAddonPanel}
+        >
+          {panelTab === 'controls' ? (
+            panelTarget ? (
+              <ControlsPanel
+                storyKey={panelTarget.storyKey}
+                args={panelTarget.args}
+                argTypes={panelTarget.argTypes}
+                globals={panelTarget.globals}
+                overridden={overriddenArgs}
+                onSet={setArgValue}
+                onResetKey={resetArgValue}
+                onResetAll={resetAllArgs}
+              />
+            ) : (
+              <div className="flex h-full items-center justify-center p-4">
+                <p className="text-xs text-muted-foreground">サイドバーで story を選ぶと Controls を表示します。</p>
+              </div>
+            )
+          ) : (
+            <ActionsPanel storyKey={panelTarget?.storyKey ?? null} />
+          )}
+        </PanelDock>
       </div>
       {filtered.length === 0 && (
         <EmptyState

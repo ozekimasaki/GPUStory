@@ -20,6 +20,9 @@
     "paths": {
       "storybook/preview-api": [
         "./src/stories/previewApi.ts"
+      ],
+      "storybook/test": [
+        "./src/stories/testApi.ts"
       ]
     },
     "types": [

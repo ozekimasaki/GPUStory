@@ -108,6 +108,11 @@ test('args URL serialization skips functions and React elements and roundtrips s
 
   assert.equal(buildGlobalsParam({ theme: 'dark', accent: 'teal' }), 'accent:"teal"');
   assert.deepEqual(parseGlobalsParam('accent:teal'), { accent: 'teal' });
+
+  // Date は UTC 変換で日付がずれないようローカルの YYYY-MM-DD で往復する。
+  const due = new Date(2026, 0, 15);
+  assert.equal(buildArgsParam({ due }), 'due:"2026-01-15"');
+  assert.equal(parseArgsParam(buildArgsParam({ due })).due, '2026-01-15');
 });
 
 test('story index builds stable ids, collisions and path resolution', () => {

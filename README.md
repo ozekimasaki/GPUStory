@@ -1266,6 +1266,31 @@ copy link、remount、キーボード、reload 復元、`nav=0`、console error 
 `verify:csf`（40 / 16）、`verify:locale`（16 / 44）を含む既存の `verify:*` と KPI も合格。
 証拠は `../GPUStory-verify/phase2/`。
 
+## Storybook v8 パリティ（Phase 3: Controls + Actions）
+
+Phase 3 は args と action を操作するパネルを実装する。
+
+- argTypes から boolean / number / range / text / select / multi-select / radio /
+  inline-radio / check / inline-check / color / date / object / file の 14 種の control を生成する。
+  `if`（`arg` / `global` × `truthy` / `eq` / `neq` / `exists`）、`table.category` /
+  `table.disable` / `table.defaultValue.summary`、`options` / `labels` / `mapping` を扱う。
+- 編集は runtime 経由で同じ story の全セルと URL に即時反映する。URL の `args=` は既定値ではなく
+  編集された override だけを載せる（Storybook の深リンクと同じ意味）。Date はローカル
+  `YYYY-MM-DD` で往復し、UTC 変換による日付ずれを避ける。
+- story 単位の per-key reset と全 reset、Controls を持たない story、壊れた JSON の入力エラー表示。
+- `storybook/test` の `fn()`、`argTypes.action`、`parameters.actions.argTypesRegex`、
+  `parameters.actions.disable`。story 単位のログ（最大 200 件）と Clear、Controls / Actions の
+  常設タブ、`a` ショートカット。`fn()` を自動 instrument しても 1 回の呼び出しは 1 件だけ記録する。
+- `storybook/test` は Vite / tsconfig の alias で `src/stories/testApi.ts` に解決する。
+
+検証（2026-12-11・ego lite）: `verify:controls` 合格（14 種の control、`if` / `table`、
+per-key / 全 reset、no-controls、action ログと Clear、`a`、URL 復元、deep link 上書き、
+console error 0 / 4xx 0）。既存の `verify:*` 20 スイート（`verify:csf` 44 / decorator 16、
+`verify:locale` 16 / 44、`verify:storybook`、`verify:nav` を含む）は合格。KPI は VRT 中央値
+5,688 ms で合格、DOM 中央値 56.0 fps で 60 fps に未達（開始時 load と WindowServer /
+画面キャプチャの競合。閾値は据え置き）。
+証拠は `../GPUStory-verify/phase3/`。
+
 ## 既知の制約
 
 外部要因または上流の挙動によるもので、このリポジトリの実装では解消できないもの。
