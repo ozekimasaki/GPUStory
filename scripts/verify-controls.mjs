@@ -70,7 +70,10 @@ function snap(page) {
     const tab = (id) => {
       const el = q(`[data-testid="panel-tab-${id}"]`);
       return el
-        ? { selected: el.getAttribute('aria-selected') === 'true', count: el.querySelector('span')?.textContent ?? '' }
+        ? {
+            selected: el.getAttribute('aria-selected') === 'true',
+            count: q(`[data-testid="panel-tab-${id}-count"]`)?.textContent ?? '',
+          }
         : null;
     };
     const url = new URL(location.href);
