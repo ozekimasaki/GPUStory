@@ -1,5 +1,6 @@
 import { loadEnv } from 'vite';
 import type { PageCapabilities, ServerCapabilityState } from '../src/core/protocol';
+import type { SnapshotRecord } from '../src/export/snapshot';
 
 export interface WorkspaceFlags extends ServerCapabilityState {
   /** プロジェクトルートからの相対パス。 */
@@ -8,6 +9,8 @@ export interface WorkspaceFlags extends ServerCapabilityState {
   origins: string[];
   /** JSON story の fetch / navigate が接続してよい外部 origin。 */
   fetchOrigins: string[];
+  /** eval_page の実行方式。worker は Blob Worker で実行して timeout 時に即 kill する。 */
+  evalPageMode: 'dom' | 'worker';
   audit: boolean;
 }
 
@@ -16,6 +19,11 @@ export interface WorkspaceState {
   mode: string;
   flags: WorkspaceFlags;
   pageCaps: PageCapabilities | null;
+  /** story ごとの computed style スナップショット（メモリ + 任意のディスク）。 */
+  snapshots: {
+    byStory: Map<string, Map<string, SnapshotRecord>>;
+    loaded: Set<string>;
+  };
 }
 
 const DEFAULT_ROOTS = ['src/stories/generated', 'src/components/generated', 'out'];
@@ -46,6 +54,7 @@ export function readWorkspaceFlags(root: string, mode: string): WorkspaceFlags {
       ? csv(env.STORYCANVAS_ALLOW_ORIGINS)
       : ['http://localhost:5174', 'http://127.0.0.1:5174'],
     fetchOrigins: csv(env.STORYCANVAS_FETCH_ORIGINS),
+    evalPageMode: env.STORYCANVAS_EVAL_PAGE_MODE === 'worker' ? 'worker' : 'dom',
     audit: on(env.STORYCANVAS_AUDIT),
   };
 }
@@ -64,8 +73,10 @@ export function defaultWorkspaceState(): WorkspaceState {
       exportDir: 'out/exports',
       origins: ['http://localhost:5174', 'http://127.0.0.1:5174'],
       fetchOrigins: [],
+      evalPageMode: 'dom',
       audit: false,
     },
     pageCaps: null,
+    snapshots: { byStory: new Map(), loaded: new Set() },
   };
 }

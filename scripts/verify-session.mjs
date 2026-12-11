@@ -107,6 +107,64 @@ export async function run(ego, _args, opts = {}) {
     const urlQ = await page.evaluate(() => new URL(location.href).searchParams.get('q') ?? '');
     check('url:resynced', urlQ === target.id, urlQ);
 
+    // セル移動も sessionStorage に保存され、reload 後に同じ座標へ戻ること。
+    const editKey = beforeKeys[0];
+    const baseRect = await page.evaluate((key) => window.__scLayout.instances.find((i) => i.key === key)?.rect ?? null, editKey);
+    const moved = await dispatch('move_cell', { key: editKey, dx: 120, dy: 60 }, env);
+    check('node-edit:moved', moved.ok, moved.code);
+    const movedRect = await waitFor(async () => {
+      const r = await page.evaluate(
+        ({ key, storageKey }) => {
+          const rect = window.__scNodeRects?.[key] ?? null;
+          let saved = null;
+          try {
+            const raw = sessionStorage.getItem(storageKey);
+            saved = raw ? JSON.parse(raw)?.nodeEdits?.[key]?.rect ?? null : null;
+          } catch {
+            saved = null;
+          }
+          return { rect, saved };
+        },
+        { key: editKey, storageKey: SESSION_KEY },
+      );
+      if (!r.rect || !r.saved) return null;
+      if (Math.abs(r.rect.x - (baseRect?.x ?? 0)) < 1 && Math.abs(r.rect.y - (baseRect?.y ?? 0)) < 1) return null;
+      if (Math.abs(r.saved.x - r.rect.x) > 0.01 || Math.abs(r.saved.y - r.rect.y) > 0.01) return null;
+      return r;
+    }, { label: 'node-edit:saved', timeout: 10000 });
+    check('node-edit:saved', !!movedRect, movedRect ? `${movedRect.rect.x},${movedRect.rect.y}` : 'not saved');
+
+    await gotoReady(page, `${BASE}/?mode=dom&force=1&edit=1`, { settle: 1200 });
+    const restoredRect = await waitFor(async () => {
+      const r = await page.evaluate((key) => window.__scNodeRects?.[key] ?? null, editKey);
+      return r && Math.abs(r.x - movedRect.rect.x) < 0.01 && Math.abs(r.y - movedRect.rect.y) < 0.01 ? r : null;
+    }, { label: 'node-edit:restored', timeout: 15000 });
+    check('node-edit:restored', !!restoredRect, restoredRect ? `${restoredRect.x},${restoredRect.y}` : 'not restored');
+
+    // Toolbar Reset は 2 段階確認。sessionStorage と実座標の両方が戻ること。
+    await page.click('[data-testid="toolbar-reset"]');
+    await page.click('[data-testid="toolbar-reset"]');
+    const resetRect = await waitFor(async () => {
+      const r = await page.evaluate(
+        ({ key, storageKey }) => {
+          const rect = window.__scNodeRects?.[key] ?? null;
+          let saved = null;
+          try {
+            const raw = sessionStorage.getItem(storageKey);
+            saved = raw ? JSON.parse(raw) : null;
+          } catch {
+            saved = null;
+          }
+          return { rect, saved };
+        },
+        { key: editKey, storageKey: SESSION_KEY },
+      );
+      if (r.rect && baseRect && (Math.abs(r.rect.x - baseRect.x) > 0.01 || Math.abs(r.rect.y - baseRect.y) > 0.01)) return null;
+      if (r.saved?.nodeEdits?.[editKey]) return null;
+      return r;
+    }, { label: 'node-edit:reset', timeout: 10000 });
+    check('node-edit:reset', !!resetRect, resetRect ? 'cleared' : 'not cleared');
+
     // 壊れた JSON は捨てて起動できること。
     await page.evaluate((key) => sessionStorage.setItem(key, '{broken'), SESSION_KEY);
     await gotoReady(page, `${BASE}/?mode=dom&force=1`, { settle: 1200 });

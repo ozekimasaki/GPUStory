@@ -11,6 +11,8 @@ import { createServerCaps, createToolEnv } from '../mcp/runtime.mjs';
 const PORT = 5202;
 const STORY_ID = 'gen-verify-static';
 const STORY_REL = `src/stories/generated/${STORY_ID}.story.json`;
+const TSX_ID = 'gen-verify-static-tsx';
+const TSX_REL = `src/stories/generated/${TSX_ID}.story.tsx`;
 const OUT_DIR = 'out/verify-static';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -42,6 +44,7 @@ const spec = {
 async function cleanup() {
   await Promise.all([
     fs.rm(path.join(root, STORY_REL), { force: true }),
+    fs.rm(path.join(root, TSX_REL), { force: true }),
     fs.rm(path.join(root, OUT_DIR), { recursive: true, force: true }),
   ]);
 }
@@ -54,7 +57,7 @@ async function main() {
     server = await startVite({
       root,
       port: PORT,
-      env: { STORYCANVAS_ALLOW_WRITE: '1', STORYCANVAS_ALLOW_SCAFFOLD: '1' },
+      env: { STORYCANVAS_ALLOW_WRITE: '1', STORYCANVAS_ALLOW_SCAFFOLD: '1', STORYCANVAS_ALLOW_CODE_GEN: '1' },
     });
     const created = await fetch(`${server.base}/__storycanvas/agent/scaffold/story`, {
       method: 'POST',
@@ -105,6 +108,21 @@ async function main() {
       env,
     );
     checks['missing:not-found'] = missing.ok === false && missing.code === ERROR_CODES.NOT_FOUND;
+
+    // 素材はあるが一度も描画していない TSX は、JSON へ落とせないことを明示する。
+    const tsxSpec = { ...spec, id: TSX_ID, title: 'Static TSX card' };
+    const tsxCreated = await fetch(`${server.base}/__storycanvas/agent/scaffold/story`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ spec: tsxSpec, mode: 'tsx', overwrite: true, reload: false }),
+    });
+    checks['tsx:created'] = tsxCreated.status === 200;
+    const unrendered = await dispatch(
+      'export_to_files',
+      { storyId: TSX_ID, formatId: 'react', mode: 'static', outDir: OUT_DIR, overwrite: true },
+      env,
+    );
+    checks['tsx:unrendered-disabled'] = unrendered.ok === false && unrendered.code === ERROR_CODES.DISABLED;
 
     const live = await dispatch(
       'export_to_files',

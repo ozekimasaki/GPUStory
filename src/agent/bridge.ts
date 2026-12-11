@@ -1,8 +1,9 @@
 import { createAgentView, createMarks, toBlob } from '../canvas/adapter';
-import type { AgentElement, GpuCanvas, Marks, Point, Rect } from '../canvas/adapter';
+import type { GpuCanvas, Marks, Point, Rect } from '../canvas/adapter';
 import { dispatch, ERROR_CODES } from '../core/index.ts';
 import type { AgentCaps, EvalCaps, EvalOutcome, ExportHook } from '../core/index.ts';
 import { AGENT_PROTOCOL } from '../core/protocol.ts';
+import { capView, flatten } from './viewCap.ts';
 import type { PluginContext } from '../plugins/types';
 import type { AgentRequest, AgentResult, AgentViewPayload, MarkRecord } from '../../vite/agent';
 import type { MarkInput } from '../plugins/types';
@@ -31,15 +32,64 @@ export interface AgentBridge {
 const BASE = '/__storycanvas/agent';
 
 /**
+ * worker モードの実行本体。iframe 内で Blob Worker を作り、無限ループ中でも
+ * 親ページのメインスレッドを塞がない。結果は文字列化して iframe 経由で返す。
+ */
+const EVAL_WORKER_SOURCE = `
+var stringify = function (value) {
+  var seen = typeof WeakSet === 'function' ? new WeakSet() : null;
+  var text;
+  try {
+    text = JSON.stringify(value, function (key, x) {
+      if (typeof x === 'function') return '[function ' + (x.name || 'anonymous') + ']';
+      if (typeof x === 'bigint') return String(x) + 'n';
+      if (x instanceof Error) return { name: x.name, message: x.message, stack: x.stack };
+      if (x && typeof x === 'object' && seen) {
+        if (seen.has(x)) return '[circular]';
+        seen.add(x);
+      }
+      return x;
+    });
+  } catch (e) {
+    text = JSON.stringify('serialize error: ' + String(e));
+  }
+  if (text === undefined) text = 'null';
+  var MAX = 262144;
+  return text.length > MAX ? text.slice(0, MAX) + '...[truncated]' : text;
+};
+self.onmessage = function (event) {
+  var d = event.data || {};
+  var started = performance.now();
+  Promise.resolve()
+    .then(function () {
+      var AsyncFunction = (async function () {}).constructor;
+      return new AsyncFunction(d.code)();
+    })
+    .then(
+      function (value) {
+        self.postMessage({ ok: true, value: stringify(value), durationMs: Math.round(performance.now() - started) });
+      },
+      function (err) {
+        self.postMessage({ ok: false, error: String((err && err.stack) || err), durationMs: Math.round(performance.now() - started) });
+      },
+    );
+};
+`;
+
+/**
  * eval_page の実行環境。sandbox="allow-scripts" のみの iframe（opaque origin）に置き、
  * CSP で外部通信も塞ぐ。親ウィンドウとは postMessage だけでやりとりする。
+ * mode=worker では iframe の中に Blob Worker を作り、timeout 時に iframe ごと破棄して
+ * メインスレッドを即座に解放する。DOM には触れない。
  */
-const EVAL_SANDBOX_HTML = (nonce: string) => `<!doctype html>
+const EVAL_SANDBOX_HTML = (nonce: string, mode: 'dom' | 'worker' = 'dom') => `<!doctype html>
 <html><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; connect-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; connect-src 'none'${mode === 'worker' ? '; worker-src blob:' : ''}">
 </head><body><script>
 (function () {
   var NONCE = ${JSON.stringify(nonce)};
+  var MODE = ${JSON.stringify(mode)};
+  var WORKER_CODE = ${JSON.stringify(EVAL_WORKER_SOURCE)};
   var MAX = 262144;
   function stringify(value) {
     var seen = typeof WeakSet === 'function' ? new WeakSet() : null;
@@ -65,6 +115,33 @@ const EVAL_SANDBOX_HTML = (nonce: string) => `<!doctype html>
     var d = event.data;
     if (!d || d.nonce !== NONCE || d.type !== 'sc-eval') return;
     var started = performance.now();
+    if (MODE === 'worker') {
+      var url = null;
+      var worker = null;
+      var settle = function () {
+        if (worker) { try { worker.terminate(); } catch (e) { /* already gone */ } worker = null; }
+        if (url) { URL.revokeObjectURL(url); url = null; }
+      };
+      try {
+        url = URL.createObjectURL(new Blob([WORKER_CODE], { type: 'text/javascript' }));
+        worker = new Worker(url);
+      } catch (e) {
+        settle();
+        parent.postMessage({ type: 'sc-eval-result', nonce: NONCE, id: d.id, ok: false, error: 'worker を作成できません: ' + String(e), durationMs: Math.round(performance.now() - started) }, '*');
+        return;
+      }
+      worker.onmessage = function (reply) {
+        var r = reply.data || {};
+        settle();
+        parent.postMessage({ type: 'sc-eval-result', nonce: NONCE, id: d.id, ok: !!r.ok, value: r.value, error: r.error, durationMs: r.durationMs }, '*');
+      };
+      worker.onerror = function (err) {
+        settle();
+        parent.postMessage({ type: 'sc-eval-result', nonce: NONCE, id: d.id, ok: false, error: 'worker error: ' + (err && err.message ? err.message : 'unknown'), durationMs: Math.round(performance.now() - started) }, '*');
+      };
+      worker.postMessage({ code: d.code });
+      return;
+    }
     Promise.resolve()
       .then(function () {
         var AsyncFunction = (async function () {}).constructor;
@@ -88,12 +165,36 @@ const json = (body: unknown, method = 'POST') => ({
   body: JSON.stringify(body),
 });
 
-function flatten(tree: readonly AgentElement[], out: AgentElement[] = []): AgentElement[] {
-  for (const n of tree) {
-    out.push(n);
-    if (n.children) flatten(n.children, out);
+function cellRootOf(canvas: GpuCanvas, el: Element): Element | null {
+  return canvas.getNodeOf(el) ?? null;
+}
+
+function cellKeyOf(root: Element): string | null {
+  return root.querySelector?.('[data-sc-key]')?.getAttribute('data-sc-key') ?? null;
+}
+
+function pathFromRoot(root: Element, el: Element): number[] | null {
+  if (root === el) return [];
+  const path: number[] = [];
+  let cur: Element | null = el;
+  while (cur && cur !== root) {
+    const parent: Element | null = cur.parentElement;
+    if (!parent) return null;
+    const index = Array.prototype.indexOf.call(parent.children, cur);
+    if (index < 0) return null;
+    path.unshift(index);
+    cur = parent;
   }
-  return out;
+  return cur === root ? path : null;
+}
+
+function elementAtPath(root: Element, path: readonly number[]): Element | null {
+  let cur: Element | null = root;
+  for (const index of path) {
+    cur = cur?.children?.[index] ?? null;
+    if (!cur) return null;
+  }
+  return cur;
 }
 
 const sameRect = (a: Rect, b: Rect): boolean =>
@@ -103,6 +204,7 @@ export function startAgentBridge(opts: AgentBridgeOptions): AgentBridge {
   const { canvas, bounds, nameOf, onStatus, onMarks } = opts;
   const base = opts.base ?? '';
   const clientId = crypto.randomUUID();
+  const bootId = crypto.randomUUID();
   const view = createAgentView(canvas);
   let marks: Marks | null = createMarks(canvas);
   const records = new Map<string, MarkRecord>();
@@ -111,6 +213,7 @@ export function startAgentBridge(opts: AgentBridgeOptions): AgentBridge {
   let lastAt = 0;
   let timer: number | null = null;
   let poller: number | null = null;
+  let heartbeat: number | null = null;
   let stopped = false;
 
   const sync = () => {
@@ -120,10 +223,13 @@ export function startAgentBridge(opts: AgentBridgeOptions): AgentBridge {
 
   const buildPayload = (): AgentViewPayload => {
     const stats = canvas.getStats();
+    const capped = capView(view.describe({ rect: bounds(), depth: 8, name: nameOf }));
     return {
-      view: view.describe({ rect: bounds(), depth: 3, name: nameOf }),
+      view: capped.view,
       canvas: { mode: stats.mode, nodes: stats.nodes, zoom: canvas.getCamera().zoom },
       updatedAt: Date.now(),
+      truncated: capped.truncated,
+      nodeCount: capped.nodeCount,
     };
   };
 
@@ -151,7 +257,19 @@ export function startAgentBridge(opts: AgentBridgeOptions): AgentBridge {
 
   const targetOf = (record: MarkRecord): Element | Point | null => {
     const el = view.element(record.targetId);
-    if (el) return el;
+    // id はページセッション内の連番。targetKey がある場合は別セルの要素を
+    // 指していないことまで確認してから使う。
+    if (el && (!record.targetKey || (cellRootOf(canvas, el) && cellKeyOf(cellRootOf(canvas, el)!) === record.targetKey))) {
+      return el;
+    }
+    if (record.targetKey) {
+      for (const node of canvas.getNodes()) {
+        if (cellKeyOf(node) !== record.targetKey) continue;
+        const byPath = record.targetPath ? elementAtPath(node, record.targetPath) : null;
+        if (byPath) return byPath;
+        return node;
+      }
+    }
     const r = record.targetRect;
     return r ? ({ x: r.x + r.width, y: r.y } satisfies Point) : null;
   };
@@ -201,10 +319,15 @@ export function startAgentBridge(opts: AgentBridgeOptions): AgentBridge {
   const addMark = async (input: MarkInput): Promise<MarkRecord | null> => {
     let targetId = '';
     let targetRect: MarkRecord['targetRect'];
+    let targetKey: string | undefined;
+    let targetPath: number[] | undefined;
     const target = input.target;
     if (target instanceof Element) {
       const rect = canvas.getElementRect(target);
       if (!rect) return null;
+      const root = cellRootOf(canvas, target);
+      targetKey = root ? cellKeyOf(root) ?? undefined : undefined;
+      targetPath = root ? pathFromRoot(root, target) ?? undefined : undefined;
       const id = idOf(target);
       // agent view に現れない要素（名前もテキストも無いラッパー）は点注釈に落とす。
       if (id) {
@@ -226,6 +349,8 @@ export function startAgentBridge(opts: AgentBridgeOptions): AgentBridge {
       kind: input.kind,
       targetId,
       targetRect,
+      targetKey,
+      targetPath,
       toId: input.toId,
       text: input.text,
       createdAt: new Date().toISOString(),
@@ -283,14 +408,87 @@ export function startAgentBridge(opts: AgentBridgeOptions): AgentBridge {
       };
     }).__scExport;
     if (!hook?.build || !hook.formats || !hook.generate) return undefined;
-    return { build: hook.build, formats: hook.formats, generate: hook.generate };
+    return {
+      build: hook.build,
+      formats: hook.formats,
+      generate: hook.generate,
+      async staticSnapshot(storyId) {
+        try {
+          const res = await fetch(`${base}${BASE}/export/snapshot/${encodeURIComponent(storyId)}/model`);
+          if (res.status !== 200) return null;
+          const body = (await res.json()) as { model?: ReturnType<ExportHook['build']>; provenance?: string } | null;
+          if (!body?.model) return null;
+          const notes = [...(body.model.notes ?? [])];
+          if (body.provenance) notes.push(body.provenance);
+          return { ...body.model, mode: 'static', notes };
+        } catch {
+          return null;
+        }
+      },
+      async persist(model) {
+        if (model.mode !== 'live' || !model.variants.some((variant) => variant.tree)) {
+          return { saved: 0, notes: [] };
+        }
+        const ua = navigator.userAgent.match(/(?:Edg|Chrome|Chromium|Firefox|Version)\/(\d+)/)?.[1] ?? 'unknown';
+        const body = {
+          schema: 1,
+          storyId: model.storyId,
+          capturedAt: model.capturedAt,
+          sourcePath: model.source,
+          environment: {
+            uaMajor: ua,
+            viewport: {
+              width: window.innerWidth,
+              height: window.innerHeight,
+              dpr: window.devicePixelRatio || 1,
+            },
+          },
+          story: {
+            title: model.title,
+            componentName: model.componentName,
+            description: model.description,
+            tags: model.tags,
+            height: model.height,
+            props: model.props,
+            axes: model.axes,
+            notes: model.notes,
+            capturedAt: model.capturedAt,
+            source: model.source,
+          },
+          variants: model.variants.map((variant, index) => ({ variantIndex: index, variant })),
+        };
+        try {
+          const res = await fetch(`${base}${BASE}/export/snapshot`, json(body));
+          const payload = (await res.json().catch(() => null)) as
+            | { ok?: boolean; saved?: number; capturedAt?: string; fingerprint?: string; error?: string }
+            | null;
+          if (!res.ok || payload?.ok !== true) {
+            return {
+              saved: 0,
+              notes: [`snapshot: 保存できませんでした（${payload?.error ?? `HTTP ${res.status}`}）`],
+            };
+          }
+          return {
+            saved: payload.saved ?? 0,
+            notes: [
+              `snapshot: ${payload.saved ?? 0} variant を保存（${payload.capturedAt ?? model.capturedAt}, ${(payload.fingerprint ?? '').slice(0, 12)}）`,
+            ],
+          };
+        } catch (e) {
+          return { saved: 0, notes: [`snapshot: 保存できませんでした（${String(e instanceof Error ? e.message : e)}）`] };
+        }
+      },
+    };
   };
 
   const evalCaps = (): EvalCaps => ({
     async run(code, timeoutMs) {
       const started = performance.now();
+      const mode: 'dom' | 'worker' =
+        (globalThis as { __STORYCANVAS_EVAL_PAGE_MODE__?: unknown }).__STORYCANVAS_EVAL_PAGE_MODE__ === 'worker' ? 'worker' : 'dom';
       // sandbox iframe（allow-scripts のみ）で実行する。opaque origin なので親の DOM /
       // localStorage には触れず、CSP で network も塞ぐ。タイムアウト時は iframe を破棄する。
+      // worker モードでは iframe 内の Blob Worker ごと破棄され、メインスレッドは塞がらない。
       const nonce =
         typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
           ? crypto.randomUUID()
@@ -301,7 +499,7 @@ export function startAgentBridge(opts: AgentBridgeOptions): AgentBridge {
       iframe.setAttribute('title', 'storycanvas eval sandbox');
       iframe.setAttribute('aria-hidden', 'true');
       iframe.style.cssText = 'position:fixed;left:-10000px;top:-10000px;width:1px;height:1px;border:0';
-      iframe.srcdoc = EVAL_SANDBOX_HTML(nonce);
+      iframe.srcdoc = EVAL_SANDBOX_HTML(nonce, mode);
       return new Promise<EvalOutcome>((resolve) => {
         let done = false;
         const finish = (outcome: EvalOutcome) => {
@@ -349,13 +547,29 @@ export function startAgentBridge(opts: AgentBridgeOptions): AgentBridge {
 
   const pageCapabilities = () => ({
     clientId,
+    bootId,
     protocol: AGENT_PROTOCOL,
     kinds: ['tool', 'mark:add', 'mark:remove', 'eval'],
     hasExportBuild: typeof (window as unknown as { __scExport?: { build?: unknown } }).__scExport?.build === 'function',
   });
 
   const publishPageCapabilities = () => {
+    if (stopped) return;
     void fetch(`${base}${BASE}/page-capabilities`, json(pageCapabilities())).catch(() => {});
+  };
+
+  const unpublishPageCapabilities = () => {
+    // sendBeacon は POST のみ。専用の offline 経路で clientId を照合して消す。
+    const offline = `${base}${BASE}/page-capabilities/offline?clientId=${encodeURIComponent(clientId)}`;
+    try {
+      if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
+        navigator.sendBeacon(offline);
+        return;
+      }
+      void fetch(offline, { method: 'POST', keepalive: true }).catch(() => {});
+    } catch {
+      // 離脱時は失敗しても TTL で回収される。
+    }
   };
 
   const exec = async (req: AgentRequest): Promise<AgentResult> => {
@@ -405,8 +619,8 @@ export function startAgentBridge(opts: AgentBridgeOptions): AgentBridge {
 
   const boot = async () => {
     publishPageCapabilities();
-    window.setTimeout(publishPageCapabilities, 1500);
-    window.setTimeout(publishPageCapabilities, 5000);
+    heartbeat = window.setInterval(publishPageCapabilities, 3000);
+    window.addEventListener('pagehide', unpublishPageCapabilities);
     try {
       const r = await fetch(`${base}${BASE}/marks`);
       if (r.ok) {
@@ -444,8 +658,11 @@ export function startAgentBridge(opts: AgentBridgeOptions): AgentBridge {
       stopped = true;
       if (timer !== null) clearTimeout(timer);
       if (poller !== null) clearInterval(poller);
+      if (heartbeat !== null) clearInterval(heartbeat);
+      window.removeEventListener('pagehide', unpublishPageCapabilities);
       timer = null;
       poller = null;
+      heartbeat = null;
       marks?.destroy();
       marks = null;
       records.clear();

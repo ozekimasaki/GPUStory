@@ -104,11 +104,14 @@ npm run verify:mcp
 npm run verify:lod
 npm run verify:export   # Node のみ（ブラウザ不要）
 npm run verify:export-ui
+npm run verify:export-snapshot
+npm run verify:export-stale
+npm run verify:view-text
 ```
 
 | スクリプト | 検証内容 |
 |---|---|
-| `scripts/verify-kpi.mjs` | VRT 100 x3（<10 s）/ DOM 300 x3（≥60 fps）/ stress 1000・3000 / HMR（story 編集→復元、bootId 不変）/ mixed 1000 / idle 264・idle CPU 10 s / filmstrip（実ポインタ 6 クリック・heap）/ baseline HTTP roundtrip |
+| `scripts/verify-kpi.mjs` | VRT 100（warmup 1 + 5 標本の中央値、<10 s）/ DOM 300 x3（≥60 fps）/ stress 1000・3000 / HMR（story 編集→復元、bootId 不変）/ mixed 1000 / idle 264・idle CPU 10 s / filmstrip（実ポインタ 6 クリック・heap）/ baseline HTTP roundtrip。実行前 load がコア数の 70% 超なら性能ゲートは inconclusive、機能ゲートは常に判定 |
 | `scripts/verify-csf.mjs` | CSF 収集 40 インスタンス（button 16 / status-badge 16 / locale-banner 8）、decorators・storyName・excludeStories、console / 4xx 0 件 |
 | `scripts/verify-locale.mjs` | locale フィルタ 16 セル・ja/en 8/8・ラベル接尾辞・コピー文言・button 44 件 |
 | `scripts/verify-drill.mjs` | 実ポインタのダブルクリックで drill（depth 2）・Esc で解除（depth 0）・ラベル取得 |
@@ -116,6 +119,9 @@ npm run verify:export-ui
 | `scripts/spike-lod2.mjs` | `?lod=1` の 3 回計測（capture 完了・placeholder・idle CPU ≤40）と `?lod=0` |
 | `scripts/verify-export.mjs` | 10 形式の生成 + 構文検証（esbuild / Vue SFC / svelte / Astro / Angular / parse5 / RN / Exact）。レポートを `--out`（既定 `$TMPDIR/storycanvas-export-verify`）に保存 |
 | `scripts/verify-export-ui.mjs` | Export パネルを実ポインタで開き、10 形式の順序・既定 React・各形式の生成タブと拡張子・保存ボタンを確認 |
+| `scripts/verify-export-snapshot.mjs` | live export の snapshot 保存、ページを閉じた後の server static 全形式、snapshot と live ツリーの一致、明示 static の snapshot 優先、ソース/CSS 変更での無効化と復元、容量上限 413 |
+| `scripts/verify-export-stale.mjs` | 開いたページで 10 回 live、pagehide 直後に page:null と 1.5 秒以内の server 倒し、heartbeat 停止から 10 秒で TTL 切れと pageStale 診断 |
+| `scripts/verify-view-text.mjs` | 深い story 内側の日本語 sentinel が view / find に出る、その id で mark 追加、targetKey / targetPath 保存と reload 後の復元 |
 
 `run-ego.mjs` は `ego-browser nodejs` に `run(ego)` ラッパーを渡し、最後の `EGO_RESULT {"ok":...}` 行で exit code を決める。ドライバは TaskSpace 名 `storycanvas verify` を再利用し（agent 所有なら継続、ユーザー所有なら時刻付きの別名で作成）、新しい Chrome ウィンドウや別プロファイルは開かない。
 
@@ -140,6 +146,8 @@ npm run verify:export-ui
 | Export（10 形式 + UI） | 実パーサ込み 10/10、UI でも 10 形式・既定 React・全形式生成・エラー 0 | 合格 |
 
 同日の再実行では、ホスト負荷が高い状態（load average 5.4–7.0、WindowServer が CPU の約 60%）で VRT 中央値 11.5 s・DOM 中央値 59.8 fps となり、VRT/DOM の 2 ゲートだけが閾値外になった。stress 3000 の途中で ego の TaskSpace が消失して中断した例もある。コードは変えていないため、KPI は負荷の低い状態で実行し、判定は同一セッション内の複数回の中央値で行う。
+
+Phase 16 で KPI の方法を「warmup 1 + 計測 5 標本の中央値」に変え、実行前の load average がコア数の 70% を超える場合は性能ゲートを `inconclusive`（合格にしない）とした。最新の実測と環境条件は Phase 16 を参照。
 
 ## 実測値（2026-12-04・履歴）
 
@@ -827,17 +835,17 @@ Toolbar「Export」（7 つ目の内蔵プラグイン `src/shell/ExportPanel.ts
 |---|---|---|---|
 | `stories` | page | `storyId?`, `includeRendered?` | 登録済み story の要約・描画数・インスタンス数を返す |
 | `select_story` | page | `storyId`, `variantId?`, `theme?`, `width?`, `locale?` | 一致するセルを選択（`variant#` も基底 ID で照合） |
-| `export_component` | page | `storyId`, `formatId?`, `formats?`, `all?`, `mode?` | ExportModel を組み 10 形式を返す。`mode`: `auto`（描画済みなら live / 未描画は static）・`live`・`static`（4MB 上限） |
-| `eval_page` | page | `code`, `timeoutMs?` | sandbox iframe（allow-scripts のみ）で AsyncFunction 実行（100–30000 ms） |
+| `export_component` | page | `storyId`, `formatId?`, `formats?`, `all?`, `mode?` | ExportModel を組み 10 形式を返す。`mode`: `auto`（描画済みなら live / 未描画は snapshot → JSON spec の static）・`live`・`static`（保存済み computed style snapshot を優先。4MB 上限）。ファイル書き込みはしない |
+| `eval_page` | page | `code`, `timeoutMs?` | sandbox iframe（allow-scripts のみ）で AsyncFunction 実行（100–30000 ms）。既定は dom モードでタイムアウト時に iframe を破棄。`STORYCANVAS_EVAL_PAGE_MODE=worker` で Blob Worker 実行になり、無限ループでもメインスレッドを塞がない |
 | `capabilities` | server | `refresh?` | 旗・許可ルート・export 先・ページ能力・ツール一覧を返す |
 | `create_story` | server | `spec`, `mode` (`json`\|`tsx`), `dryRun?`, `reload?`, `waitMs?`, `mount?` | story を生成して登録を待ち、必要なら 1 セルをマウント |
 | `add_story_variant` | server | `storyId`, `variant` | 既存 story に variant を追加（JSON / TSX） |
 | `create_component` | server | `spec`, `dryRun?` | `src/components/generated/` にコンポーネントを作成 |
 | `edit_generated_file` | server | `path`, `content`, `dryRun?` | 生成ファイル（`@generated` / JSON 仕様）を全書換 |
-| `export_to_files` | server | `storyId`, `formatId?`/`formats?`/`all?`, `mode?`, `outDir?`, `overwrite?` | ページが無ければサーバー側で static 生成して保存（`source: server`） |
+| `export_to_files` | server | `storyId`, `formatId?`/`formats?`/`all?`, `mode?`, `outDir?`, `overwrite?` | ページが無ければサーバー側で snapshot → JSON spec の順に static 生成して保存（`source: server`、`pageDecision` / `elapsedMs` 付き） |
 | `capture_to_file` | server | `target`, `scale?`, `path?` | ページ撮影を PNG として保存（既定 `out/captures/`） |
 | `write_file` | server | `path`, `content`, `encoding?`, `overwrite?` | 許可ルート配下へ書き込み（既定 overwrite:false） |
-| `eval_node` | server | `code`, `timeoutMs?`, `allow?` | worker + vm で JS 実行。`allow`（fs/net/child/os/process）が無い限り require / process / fetch は存在しない |
+| `eval_node` | server | `code`, `timeoutMs?`, `allow?` | 使い捨て子プロセス + vm で JS 実行（SIGKILL timeout・128MB）。`allow` の capability だけ注入: `fs` は readText/readDir/stat/exists の読み取り専用、`net` は origin allowlist 付き fetch、`os` / `process` は限定情報。`child` は廃止（E_DISABLED） |
 | `delete_story` | server | `storyId`, `dryRun?`, `reload?` | `gen-` の生成 story をファイルごと削除（ALLOW_WRITE、既定 dryRun:true、手書きは E_FORBIDDEN_PATH） |
 
 MCP の `tools/list` は 16 → 30 specs（29 定義 + `mark` 別名）。CLI には `stories` / `select-story` / `create-story` / `add-variant` / `create-component` / `export-component` / `write-file` / `eval` / `delete-story` / `capabilities` を追加した。Claude プラグインには `/storycanvas:story` と `/storycanvas:export-component` を追加した。
@@ -871,13 +879,14 @@ MCP の `tools/list` は 16 → 30 specs（29 定義 + `mark` 別名）。CLI �
 | `STORYCANVAS_ALLOW_CODE_GEN` | off | TSX 生成、`edit_generated_file` の実書き込み（dryRun は可） |
 | `STORYCANVAS_ALLOW_EVAL_PAGE` | off | `eval_page` |
 | `STORYCANVAS_ALLOW_EVAL_NODE` | off | `eval_node` |
+| `STORYCANVAS_EVAL_PAGE_MODE` | `dom` | `worker` で `eval_page` を Blob Worker 実行（timeout 時にメインスレッドを塞がない）。スキーマは変えない |
 
 `STORYCANVAS_WRITE_ROOTS`（既定 `src/stories/generated,src/components/generated,out`）、`STORYCANVAS_EXPORT_DIR`（既定 `out/exports`）、`STORYCANVAS_ALLOW_ORIGINS`、`STORYCANVAS_AUDIT` も `.env.example` に記載した。同一ホストからの request は常に許可し、Origin が異なる場合だけ拒否する。
 
 ### 安全上の線引き
 
 - **旗はミドルウェアで強制する**。ツール側の `dryRun` 既定 true は事故防止であって認可ではない。旗が無ければ 403 で、必要な環境変数名を返す
-- **eval の隔離範囲**。`eval_page` は `sandbox="allow-scripts"`（same-origin なし）の iframe で実行し、親の DOM / localStorage / cookie と network には触れない。`eval_node` は worker + `vm` で、既定では `require` / `process` / `fetch` を渡さず、`allow` で明示許可した機能だけ注入する（メモリ 128MB・timeout で terminate）。ただし `vm` はセキュリティ境界ではなく、許可した機能（fs 等）はそのまま使える
+- **eval の隔離範囲**。`eval_page` は `sandbox="allow-scripts"`（same-origin なし）の iframe で実行し、親の DOM / localStorage / cookie と network には触れない。既定の dom モードは timeout まで同じメインスレッドを塞ぐため、`STORYCANVAS_EVAL_PAGE_MODE=worker` で iframe 内の Blob Worker に切り替えると timeout 時に iframe ごと破棄できる。`eval_node` は使い捨て子プロセス + `vm` で、生の `require` / `process` / `fetch` を渡さず、`allow` の capability API（読み取り専用 fs / origin allowlist の fetch / os / process 情報）だけを注入する。timeout は SIGKILL、メモリは 128MB、回数・サイズ上限付き。Node 26 の permission model が使える環境では fs read/write と net を OS 側でも絞る。`vm` はセキュリティ境界ではないため、旗は既定 off のままにする
 - **ページ能力は fail closed**。起動時に `protocol: 2` を advertise し、古い protocol のページとは 409 で切り離す。`hasExportBuild` 等の能力が無ければ該当ツールは失敗する
 - **生成物は git に入れない**。`/out/` と `/.storycanvas/` を `.gitignore` に追加した。検証スクリプトは `finally` で生成ファイルを削除する
 
@@ -1075,7 +1084,7 @@ JSON story spec に次のキーを追加した。任意 JS は評価せず、許
 ### 5. eval の隔離
 
 - `eval_page`: `sandbox="allow-scripts"` のみ（same-origin なし）の非表示 iframe で実行する。opaque origin のため親の `document` / `localStorage` / cookie には触れず、CSP（`default-src 'none'` / `connect-src 'none'`）で network も塞ぐ。結果は nonce 付き `postMessage` で返し、timeout 時は iframe を破棄する
-- `eval_node`: worker_threads + `vm` コンテキストで実行する。既定では `require` / `process` / `fetch` を渡さず、`codeGeneration: { strings: false, wasm: false }` で `Function` / `eval` を塞ぐ。`allow: ["fs" | "net" | "child" | "os" | "process"]` を指定したときだけ該当機能を注入する（`process` は cwd / env / platform 等の限定シム）。worker は 128MB 上限・timeout で terminate する
+- `eval_node`: worker_threads + `vm` コンテキストで実行する（Phase 16 で使い捨て子プロセス + capability API に置換）。既定では `require` / `process` / `fetch` を渡さず、`codeGeneration: { strings: false, wasm: false }` で `Function` / `eval` を塞ぐ。`allow: ["fs" | "net" | "child" | "os" | "process"]` を指定したときだけ該当機能を注入する（`process` は cwd / env / platform 等の限定シム）。worker は 128MB 上限・timeout で terminate する
 - 残存リスク: `vm` はセキュリティ境界ではなく、`allow` で渡したホスト機能は制限なく使える。`eval_page` の iframe は CPU を占有するコードを timeout まで走らせられ、メモリ上限はブラウザプロセス側。旗は既定 off のまま
 
 ### 6. UI 検証の属性化
@@ -1096,10 +1105,121 @@ Export パネル・Toolbar・Marks パネルに `data-testid` / `data-format` �
 
 残る制約:
 
-- static export の style はテーマトークン由来の近似で、live の computed style と一致しない（差は notes に記載）
-- TSX / CSF story は `staticSource` を持たないため、明示的な `static` は `E_DISABLED`、`auto` は live のまま
-- ページ能力のキャッシュが古い場合、`export_to_files` が一度だけページ timeout を待つことがある（その後 server fallback）
-- `vm` / iframe は「事故防止 + 明示許可」の設計で、悪意あるコードに対する完全なサンドボックスではない
+- static export の style はテーマトークン由来の近似で、live の computed style と一致しない（差は notes に記載。Phase 16 で live 済み story は snapshot 再利用に変更）
+- TSX / CSF story は `staticSource` を持たないため、明示的な `static` は `E_DISABLED`、`auto` は live のまま（Phase 16 で computed style snapshot により解消）
+- ページ能力のキャッシュが古い場合、`export_to_files` が一度だけページ timeout を待つことがある（その後 server fallback。Phase 16 で heartbeat + TTL により解消）
+- `vm` / iframe は「事故防止 + 明示許可」の設計で、悪意あるコードに対する完全なサンドボックスではない（Phase 16 でプロセス分離・capability API・permission model・worker モードを追加）
+
+## Phase 16（2026-12-10）: 残存制約 7 件を設計側で解消する
+
+`docs/plans/2026-12-10-residual-constraints.md` の 7 件を、6 → 5 → 3 → 1 → 7 → 2 → 4 の順に実装した。既存 30 MCP ツールの name / schema / 順序は変えず、旗はすべて既定 off のまま。検証はすべて egolite（Chrome 不使用）。
+
+### 1. view / find が内側テキストを返さない（項目 6）
+
+- `nameOf` はセルルート（`canvas.getNodeOf(el) === el` または `data-sc-key` を持つ要素）だけにラベルを返す。子孫が同じ名前を消費しないため、`describe` の depth を 3 → 8 に広げると story の markup まで届く
+- `view` の payload は 2,000 ノード / 512 KB / 1 ノード 120 文字で打ち切り、`truncated` と `nodeCount` を返す。黙って切らない
+- mark は `targetKey`（セルキー）・`targetPath`（子インデックス列）・`targetRect` を保存し、再読み込み時は id → key + path → rect の順で解決する。どれも一致しなければ点注釈に落とす
+
+検証（`verify:view-text`）: 深いネストの sentinel が `find` で 1 件返り、その id で `add_mark` が成功、`targetKey: demo/locale/actions/light/375/ja`、`targetPath: [0,0,0,1,1,0,1]` が保存され、リロード後に同じ位置へ復元された（payload 98 ノード、truncated なし）。上限と打ち切りは unit（`capView`）で検証。
+
+補足: セルルート以外の name が消えるため、ラベル名で内側要素を探す既存の `find` はセルルート 1 件に集約される（意図した変更）。
+
+### 2. nodeEdits の復元が E2E で未検証（項目 5）
+
+`verify:session` にセル移動を追加した。`move_cell { dx: 120, dy: 60 }` → `__scNodeRects[key]` と `sessionStorage` の `nodeEdits[key].rect` を照合 → フィルタを落として full reload → rect 再適用を照合 → `reset` で空になり元のレイアウトへ戻る、までを 1 本の egolite で通す。
+
+検証: `node-edit:moved / saved / restored / reset` を含む 14 チェックがすべて true。既存の selection / filter / 壊れた JSON の破棄も同時に通る。
+
+### 3. 古いページ能力で export が 10 秒待つ（項目 3）
+
+- ページは 3 秒ごとに heartbeat を送り、server は `updatedAt` から 10 秒（`PAGE_CAPS_TTL_MS`）を超えた能力を `page: null` として返す。古い場合は `pageStale: { clientId, ageMs }` を付ける
+- `pagehide` / `beforeunload` で `DELETE /page-capabilities`（`clientId` 一致時のみ）。`bootId` が変わったら以前の能力を破棄する
+- `export_to_files` は能力照会を `{ refresh: true }` で行い、runtime の 5 秒キャッシュを迂回する。応答に `pageDecision: "live" | "none" | "timeout"` と `elapsedMs` を追加した
+
+検証（`verify:export-stale`）: タブ正常終了の直後に `source: server` / `pageDecision: none` / 3 ms。heartbeat 停止後は TTL 経過（診断 `ageMs: 10405`）で `page: null`。生きているページの連続 export はすべて live のまま。
+
+### 4. static の computed style が live と一致しない（項目 1）
+
+live キャプチャ結果を保存し、ページが無いときはそれを static として再利用する方式を採った（Node で CSS カスケードを解く案とヘッドレスブラウザ案は不採用）。
+
+- 保存先: `.storycanvas/export-snapshots/v1/<storyId>/<variant>__<theme>__<width>__<locale>.json`（`<storyId>` は `glisse/button` のようなセグメントをそのままディレクトリにする）
+- fingerprint: ストーリーソースの hash + `src/styles/app.css` + glisse のバージョン + `CAPTURE_PROPS` + schema + UA メジャー + viewport + 軸。読み出しのたびに作り直し、不一致は `invalid` として捨てる
+- 解決順: valid な snapshot → JSON spec の static → `E_DISABLED`。`mode: "static"` の明示時も同じで、ページが開いていても live DOM には落ちない
+- 上限: 1 variant 256 KB / 1 story 2 MB / 全体 32 MB。超えたら保存全体を拒否し（413 `E_TOO_LARGE`）、既存の valid な snapshot を残す。切り詰めない
+- 書き込みは一時ファイル + rename。`STORYCANVAS_ALLOW_WRITE=1` が無いときはプロセス内メモリだけに持つ
+- story ID は `/` 区切りを許す共通検証（`src/export/storyId.ts`）を server ルート・snapshot 正規化・書き出し先で共有する。`..`・空セグメント・記号は拒否する
+
+検証（`verify:export-snapshot`）: 生成 TSX story で live export 10 形式 → snapshot 2/2 保存 → live と snapshot のツリー一致 → ページ終了後の `export_to_files` が `source: server` / `mode: static` / 10 形式 / 12 ms、live と同一バイト列。実 story でも `glisse/checkbox`（TSX）と `csf/csf-glass-button`（CSF）が 4/4 保存、11 ファイルがバイト一致（11–19 ms）。ソース変更・`app.css` 変更で `invalid` になり `E_DISABLED`、戻すと再び valid。256 KB 超の POST は 413 で既存 snapshot は健在。
+
+### 5. TSX / CSF の staticSource 不在（項目 2）
+
+項目 1 の snapshot を TSX / CSF にも適用した。一度でも live export した story は、ページが無くても 10 形式を exact static で返す。未描画の TSX / CSF は `E_DISABLED`（メッセージで live export を促す）、存在しない id は 404 `E_NOT_FOUND` と区別する。
+
+SSR（`react-dom/server` + 子プロセス）は実装していない。今回の完了条件（一度描画した後の static）は snapshot で満たせ、未描画 TSX の prerender は純 React 判定が一般化できず、新しいコード実行経路を増やすため。必要になった時点で、作者 opt-in のマーカーと子プロセス実行をセットで足す（プラン B）。
+
+検証（`verify:export-static`）: JSON story の 10 形式、初期 `when` / `bind`、handler 非出力、存在しない id → `E_NOT_FOUND`、未描画 TSX → `E_DISABLED` を確認。
+
+### 6. eval が hard sandbox ではない / eval_page が CPU を占有する（項目 4）
+
+`eval_node`:
+
+- 使い捨ての子プロセス（`scripts/eval-node-worker.mjs`）で実行し、timeout は SIGKILL。プロセスは再利用しない
+- ホスト API は生 module ではなく capability だけを渡す。`fs` は読み取り専用（1 回 1 MB・100 回、`realpath` 後に許可ルート内のみ）、`fsWrite` は `STORYCANVAS_ALLOW_WRITE=1` のときだけ（1 MB・20 回）、`net` は許可 origin のみ（1 MB・10 回・10 秒）、`os` は読み取りのみ、`process` は限定シム。`child` は廃止し `E_DISABLED`
+- 子プロセスは Node の permission model（`--permission --allow-fs-read` 等）を実行時検出して併用する。無い Node では capability 制限 + kill のみ
+- stdout 512 KB / stderr 8 KB、128 MB、同時 1 実行（single-flight）。env は最小、cwd はプロジェクトルート
+
+`eval_page`:
+
+- 既定は従来の sandbox iframe（`allow-scripts` のみ、opaque origin、CSP で network 遮断）
+- `STORYCANVAS_EVAL_PAGE_MODE=worker` で Blob Worker 実行に切り替える。CSP に `worker-src blob:` を追加し、timeout は `terminate()` で Worker を止める。iframe 側は即座に応答を返せる
+
+破壊的変更（旗は既定 off）:
+
+- `allow: ["fs"]` の意味が「生 `fs` の注入」から「読み取り専用の制限 API」に変わった。既存の eval スクリプトが書き込みや任意パス読み取りをしていた場合は失敗する。エラーメッセージで `fsWrite` と許可ルートを案内する
+- `allow: ["child"]` は廃止。`allow` に含めると移行メッセージ付きの `E_DISABLED` を返す
+- `mode` 省略時の `eval_page` の出力形式は不変
+
+検証（`verify:eval`）: parent DOM / localStorage / network の遮断、`fs` のルート外読み取り拒否、1 MB / 回数上限、書き込みの許可・拒否、`child` / 未許可 `net` の拒否、無限ループの timeout とプロセス消滅、メモリ確保失敗が子プロセスだけを落とすこと、worker モードの timeout 後も `describe_canvas` が即応（1 ms）することを確認。旗 off の 403 も不変。
+
+### 7. KPI の VRT がホスト負荷で揺れる（項目 7）
+
+- VRT は warmup 1 回を捨て、計測 5 標本の中央値で判定する（既定。`--quick` は開発用に 3 標本）。全標本の `baselineMs` / `settleMs` / `afterMs` / `diffMs` / `samples` と、標本ごとの `load1` / コア数 / `environment` を JSON に残す
+- 実行開始時の load average がコア数の 70% を超える実行は `status: "inconclusive"`（合格にも失敗にもしない）。機能ゲート（filmstrip / baseline / HMR）は常に判定する
+- 閾値 10 秒は変えていない。VRT の同時度引上げ（snapshot 並列 8、12 サンプルの toBlob 並列化）は測定安定化の一部として行った
+
+実測（10 コア、5 標本中央値、warmup 除外）:
+
+| 実行 | VRT 中央値 | DOM 中央値 | 開始時 load | 標本中の contended | status |
+|---|---|---|---|---|---|
+| 1 | 6,771 ms | 64.1 fps | 5.50（ratio 0.55） | 0/5 | pass |
+| 2 | 5,667 ms | 63.1 fps | 4.51（ratio 0.45） | 1/5 | pass |
+| 3b | 6,943 ms | 44.3 fps | 5.30（ratio 0.53） | 3/5 | fail（DOM 60fps のみ） |
+| 4 | 6,647 ms | 45.8 fps | 6.21（ratio 0.62） | 2/5 | fail（DOM 60fps / filmstrip heap） |
+
+VRT は 4 回とも 10 秒未満で、項目 7 の完了条件を満たした。3b と 4 は実行開始後に `mediaanalysisd`（CPU 270%、5 時間以上継続）の負荷が乗り、DOM の標本が 44–46 fps まで落ちて既存の `dom60fps` ゲートが未達になった。4 では filmstrip heap も同時に未達。開始時点は quiet 判定のため `inconclusive` にはならず、閾値もコードも変えずに fail として残した。静かな環境での再実行が必要（下記「既知の制約」）。
+
+### 検証まとめ（2026-12-10）
+
+| ゲート | 結果 |
+|---|---|
+| `tsc --noEmit` / `build` | pass（bundle size 警告のみ） |
+| unit / `check:contract` / `lint:test` | 33 pass / 30 tools protocol 2 / 20 ファイル |
+| `verify:view-text` | sentinel の発見・mark の key/path 保存と復元 |
+| `verify:session` | nodeEdits の move / save / reload / reset を含む 14 チェック |
+| `verify:export-stale` | 終了直後 3 ms で server、TTL 10.4 s |
+| `verify:export-snapshot` | 上記（JSON 生成 story + 実 TSX / CSF、バイト一致） |
+| `verify:export-static` | 10 形式、404 と 422 の区別、未描画 TSX の `E_DISABLED` |
+| `verify:eval` | 子プロセス + capability + worker モードの拒否系・kill 系 |
+| `verify:export` / `export-ui` / `delete` / `csf` / `locale` / `dynamic` / `mcp` / `capabilities` / `authoring` / `lod` / `drill` | pass |
+| `verify:kpi` | VRT 4 回とも合格。DOM 60fps は実行 3b / 4 のみ環境負荷で未達 |
+| `npm pack --dry-run` | 生成物・モデル・シークレットなし |
+
+### 残る制約
+
+- `eval_node` の capability API と permission model は defense-in-depth で、`vm` 脱出時の影響をゼロにはしない。`allow` で渡した機能は制限内で自由に使える。旗は既定 off
+- `eval_page` の既定 `dom` モードは、無限ループ中にメインスレッドが塞がる残余リスクが残る。CPU を確実に解放するには `STORYCANVAS_EVAL_PAGE_MODE=worker`
+- snapshot は live で描画できた variant だけを保存する。animated variant のようにページ側にセルが無いものは保存対象外で、live export の notes に「セルが描画されていません」と出る
+- KPI の DOM 60fps は、実行中の対象外プロセス負荷までは `inconclusive` に反映しない（判定は開始時の load のみ）。負荷が高い環境では再実行が必要
 
 ## 既知の制約
 

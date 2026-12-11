@@ -38,7 +38,11 @@ async function waitSettle(canvas: GpuCanvas, timeoutMs: number): Promise<number>
   return Math.round(performance.now() - start);
 }
 
-async function snapshotAll(canvas: GpuCanvas, els: HTMLElement[], concurrency = 4): Promise<ImageData[]> {
+// GPU snapshot は requestPaint でまとめて readback される。4 並列では
+// 100 セルで baseline / after が 2〜5 秒かかり、10 秒予算を圧迫するため 8 並列にする。
+const SNAPSHOT_CONCURRENCY = 8;
+
+async function snapshotAll(canvas: GpuCanvas, els: HTMLElement[], concurrency = SNAPSHOT_CONCURRENCY): Promise<ImageData[]> {
   const out: ImageData[] = new Array(els.length);
   let next = 0;
   const worker = async () => {
@@ -94,24 +98,31 @@ export async function runVrt(
   }
   const diffMs = performance.now() - td;
 
-  const samples: VrtSample[] = [];
-  for (let i = 0; i < pairs.length && samples.length < 12; i++) {
+  // サンプル PNG は 1 件ずつ 3 枚ずつ直列化すると 12 件で 2〜3 秒かかる。
+  // 12 件ぶんをまとめて並列化し、合成時間を待ち時間から外す。
+  const chosen: { inst: StoryInstance; index: number }[] = [];
+  for (let i = 0; i < pairs.length && chosen.length < 12; i++) {
     if (diffs[i].changed === 0) continue;
-    const [beforeUrl, afterUrl, diffUrl] = await Promise.all([
-      toBlob(before[i]).then(URL.createObjectURL),
-      toBlob(after[i]).then(URL.createObjectURL),
-      toBlob(diffs[i].image).then(URL.createObjectURL),
-    ]);
-    samples.push({
-      key: pairs[i].inst.key,
-      changed: diffs[i].changed,
-      total: diffs[i].total,
-      bounds: diffs[i].bounds,
-      beforeUrl,
-      afterUrl,
-      diffUrl,
-    });
+    chosen.push({ inst: pairs[i].inst, index: i });
   }
+  const samples: VrtSample[] = await Promise.all(
+    chosen.map(async ({ inst, index }) => {
+      const [beforeUrl, afterUrl, diffUrl] = await Promise.all([
+        toBlob(before[index]).then(URL.createObjectURL),
+        toBlob(after[index]).then(URL.createObjectURL),
+        toBlob(diffs[index].image).then(URL.createObjectURL),
+      ]);
+      return {
+        key: inst.key,
+        changed: diffs[index].changed,
+        total: diffs[index].total,
+        bounds: diffs[index].bounds,
+        beforeUrl,
+        afterUrl,
+        diffUrl,
+      };
+    }),
+  );
   restore();
 
   const result: VrtResult = {

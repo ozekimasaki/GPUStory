@@ -15,11 +15,16 @@ import {
   median,
   idleCpu,
   cellElementPoint,
+  hostInfo,
+  hostLoad,
 } from './lib/ego-driver.mjs';
 
 const DIR = OUT;
 
-export async function run(ego) {
+export async function run(ego, args = []) {
+  // 正式判定は warmup 1 + 5 標本。開発用に --quick（warmup 1 + 3 標本）を許す。
+  const quick = Array.isArray(args) && args.includes('--quick');
+  const VRT_SAMPLES = quick ? 3 : 5;
   const PROG = `${OUT}kpi-progress.log`;
   const log = (...args) => {
     const s = args.join(' ');
@@ -30,19 +35,30 @@ export async function run(ego) {
   log('kpi start');
   await fs.mkdir(DIR, { recursive: true });
   const { task, page } = await openSpace(ego);
-  const results = { at: new Date().toISOString(), env: null, viewport: null, vrt: [], dom: [], stress1000: [], stress3000: [] };
+  const results = {
+    at: new Date().toISOString(),
+    env: null,
+    viewport: null,
+    host: hostInfo(),
+    vrtWarmup: null,
+    vrt: [],
+    dom: [],
+    stress1000: [],
+    stress3000: [],
+  };
   const storyPath = fileURLToPath(new URL('../src/stories/glisse/button.story.tsx', import.meta.url));
   let storyOriginal = null;
   try {
     results.viewport = await page.evaluate(() => ({ w: innerWidth, h: innerHeight, dpr: devicePixelRatio }));
     results.env = await page.evaluate(() => navigator.userAgent);
 
-    // VRT 100（3 回）
-    for (let i = 0; i < 3; i++) {
+    // VRT 100（warmup 1 + 計測 N）。全標本に負荷を残す。
+    const runVrtSample = async (label) => {
+      const host = hostLoad();
       await gotoReady(page, `${BASE}?mode=gpu&vrt=100&force=1`, { settle: 3000 });
       await page.waitForFunction('window.storycanvasVrt', undefined, { timeout: 120000 });
       const r = await page.evaluate(() => window.storycanvasVrt);
-      results.vrt.push({
+      const sample = {
         totalMs: r.totalMs,
         baselineMs: r.baselineMs,
         settleMs: r.settleMs,
@@ -50,10 +66,16 @@ export async function run(ego) {
         diffMs: r.diffMs,
         changed: r.changedCount,
         samples: r.samples?.length,
-      });
-      log('vrt', i + 1, r.totalMs);
+        host,
+        environment: host.contended ? 'contended' : 'quiet',
+      };
+      log('vrt', label, r.totalMs, `load ${host.load1}/${host.cores}`, sample.environment);
       await sleep(4000);
-    }
+      return sample;
+    };
+
+    results.vrtWarmup = await runVrtSample('warmup');
+    for (let i = 0; i < VRT_SAMPLES; i++) results.vrt.push(await runVrtSample(String(i + 1)));
     await page.screenshot({ path: `${DIR}kpi-vrt-panel.png` });
 
     // DOM 300（3 回）
@@ -209,17 +231,48 @@ export async function run(ego) {
       vrtTotalMs: median(results.vrt.map((r) => r.totalMs)),
       domAvgFps: median(results.dom.map((r) => r.avgFps)),
     };
-    results.gates = {
+    results.hostEnd = hostLoad();
+    const contendedSamples = results.vrt.filter((r) => r.environment === 'contended').length;
+    // 判定は実行前のホスト状態で行う。VRT 自身が負荷を上げるため、計測中の load を
+    // 判定に使うと自分の負荷で inconclusive になってしまう。標本側は証拠として残す。
+    const contended = results.host.contended;
+    results.environment = {
+      initial: contended ? 'contended' : 'quiet',
+      during: contendedSamples,
+      verdict: contended ? 'contended' : 'quiet',
+      thresholdRatio: 0.7,
+    };
+    // 性能ゲートは環境条件付き、機能ゲートは常に判定する。
+    const perfGates = {
       vrt10s: results.medians.vrtTotalMs < 10000,
       dom60fps: results.medians.domAvgFps >= 60,
+    };
+    const functionalGates = {
       filmstripFrames: frames >= 2,
       filmstripHeapDelta: heapDuring - heapBefore < 20,
-      baselineRoundtrip: results.baselineHttp.post === 200 && results.baselineHttp.listed && results.baselineHttp.get === 200 && results.baselineHttp.del === 200 && results.baselineHttp.removed,
+      baselineRoundtrip:
+        results.baselineHttp.post === 200 &&
+        results.baselineHttp.listed &&
+        results.baselineHttp.get === 200 &&
+        results.baselineHttp.del === 200 &&
+        results.baselineHttp.removed,
       hmrSameBoot: results.hmr.sameBoot,
     };
+    results.gates = { ...perfGates, ...functionalGates };
+    const functionalOk = Object.values(functionalGates).every(Boolean);
+    const perfOk = Object.values(perfGates).every(Boolean);
+    // 負荷時は性能の合否を断定しない（合格にも失敗にもしない）。機能の失敗は常に fail。
+    results.status = !functionalOk ? 'fail' : contended ? 'inconclusive' : perfOk ? 'pass' : 'fail';
+    results.note =
+      results.status === 'inconclusive'
+        ? `ホスト負荷が高い（load ${results.host.load1}/${results.host.cores}、contended 標本 ${contendedSamples}/${results.vrt.length}）。性能ゲートは判定不能。静かな環境で再実行する。`
+        : results.status === 'fail'
+          ? '閾値未達または機能ゲート失敗。kpi-verify.json の標本を確認する。'
+          : '';
     log('GATES', JSON.stringify(results.gates));
+    log('STATUS', results.status, results.note);
     await fs.writeFile(`${DIR}kpi-verify.json`, JSON.stringify(results, null, 2));
-    return { ok: Object.values(results.gates).every(Boolean) };
+    return { ok: results.status === 'pass', status: results.status };
   } finally {
     if (storyOriginal !== null) {
       await fs.writeFile(storyPath, storyOriginal).catch(() => {});

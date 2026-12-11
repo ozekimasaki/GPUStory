@@ -13,6 +13,8 @@ export interface ServerCapabilityState {
 
 export interface PageCapabilities {
   clientId?: string;
+  /** ページのリロードごとに変わる識別子。古い能力を混ぜないために使う。 */
+  bootId?: string;
   protocol: number;
   kinds: string[];
   hasExportBuild: boolean;
@@ -23,6 +25,8 @@ export interface CapabilitiesPayload {
   protocol: number;
   server: ServerCapabilityState & { roots: string[]; exportDir: string };
   page: PageCapabilities | null;
+  /** TTL 切れで page を null にした場合の診断情報。 */
+  pageStale?: { clientId?: string; ageMs: number };
 }
 
 export const CAPABILITY_LABELS: Record<CapabilityName, string> = {

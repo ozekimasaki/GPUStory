@@ -44,7 +44,10 @@
     "verify:dynamic": "node scripts/run-ego.mjs scripts/verify-dynamic.mjs",
     "verify:delete": "node scripts/run-ego.mjs scripts/verify-delete.mjs",
     "verify:session": "node scripts/run-ego.mjs scripts/verify-session.mjs",
-    "verify:export-static": "node scripts/verify-export-static.mjs"
+    "verify:export-stale": "node scripts/run-ego.mjs scripts/verify-export-stale.mjs",
+    "verify:view-text": "node scripts/run-ego.mjs scripts/verify-view-text.mjs",
+    "verify:export-static": "node scripts/verify-export-static.mjs",
+    "verify:export-snapshot": "node scripts/run-ego.mjs scripts/verify-export-snapshot.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",

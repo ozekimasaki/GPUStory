@@ -345,6 +345,10 @@ export function App() {
   agentCtxRef.current = {
     bounds: layout.bounds,
     nameOf: (el) => {
+      // 名前はセルルートだけに付ける。子孫に同じ名前を付けると gpucanvas の
+      // describe が全階層を meaningful とみなし、depth を frame 内で使い切る。
+      const c = canvasRef.current;
+      if (!c || c.getNodeOf(el) !== el) return null;
       const k = keyOfNode(el);
       return k ? layout.instances.find((i) => i.key === k)?.label ?? null : null;
     },

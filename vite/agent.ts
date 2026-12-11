@@ -9,6 +9,10 @@ export interface MarkRecord {
   kind: 'pin' | 'note' | 'connect';
   targetId: string;
   targetRect?: { x: number; y: number; width: number; height: number };
+  /** 再読み込み後も同じセルへ解決するための安定キー。 */
+  targetKey?: string;
+  /** セルルートからの要素パス（子要素の index 列）。 */
+  targetPath?: number[];
   toId?: string;
   text?: string;
   createdAt: string;
@@ -43,6 +47,9 @@ export interface AgentViewPayload {
   view: unknown[];
   canvas: { mode: string; nodes: number; zoom: number };
   updatedAt: number;
+  /** ノード数またはサイズ上限で子孫を省略した。 */
+  truncated?: boolean;
+  nodeCount?: number;
 }
 
 const sane = (s: string) => /^[A-Za-z0-9_-]{8,64}$/.test(s);

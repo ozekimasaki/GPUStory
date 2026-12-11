@@ -165,7 +165,7 @@
     },
     {
       "name": "view",
-      "description": "StoryCanvas の現在の要素ツリー（id・role・name・text・world rect）を取得する。",
+      "description": "StoryCanvas の現在の要素ツリー（id・role・name・text・world rect）を取得する。セル内は depth 8 まで。ノード 2000 件 / 512KB / text 120 文字で打ち切り、その場合は truncated:true と nodeCount を返す。",
       "parameters": {
         "type": "object",
         "properties": {
@@ -389,7 +389,7 @@
     },
     {
       "name": "export_component",
-      "description": "ストーリーをコンポーネントファイルに変換する（既定 react、all:true で全 10 形式）。mode:auto は描画済みセルがあれば live DOM、無ければ JSON spec から static。ファイル書き込みはしない。",
+      "description": "ストーリーをコンポーネントファイルに変換する（既定 react、all:true で全 10 形式）。mode:auto は描画済みセルがあれば live DOM、無ければ JSON spec / snapshot から static。mode:static は保存済み computed style スナップショットを優先し、無ければ JSON spec を使う。ファイル書き込みはしない。",
       "parameters": {
         "type": "object",
         "properties": {
@@ -417,7 +417,7 @@
               "live",
               "static"
             ],
-            "description": "既定 auto。static は描画済み DOM を使わない（JSON spec の story のみ）"
+            "description": "既定 auto。static は描画済み DOM を使わず、保存済み snapshot、無ければ JSON spec を使う"
           }
         },
         "required": [
@@ -427,7 +427,7 @@
     },
     {
       "name": "eval_page",
-      "description": "sandbox iframe（allow-scripts のみ・opaque origin）で任意の JS を AsyncFunction として実行する。親ページの DOM / localStorage / cookie には触れず、network も CSP で遮断。STORYCANVAS_ALLOW_EVAL_PAGE=1 と接続中ページの対応が必要。",
+      "description": "sandbox iframe（allow-scripts のみ・opaque origin）で任意の JS を AsyncFunction として実行する。親ページの DOM / localStorage / cookie には触れず、network も CSP で遮断。timeout 時は iframe を破棄する（既定の dom モードは iframe と同じメインスレッドを塞ぐため、STORYCANVAS_EVAL_PAGE_MODE=worker で Blob Worker 実行に切り替えると CPU を占有しない）。STORYCANVAS_ALLOW_EVAL_PAGE=1 と接続中ページの対応が必要。",
       "parameters": {
         "type": "object",
         "properties": {
@@ -589,7 +589,7 @@
     },
     {
       "name": "export_to_files",
-      "description": "export_component の結果をプロジェクト内（既定 out/exports/<story>/<format>/）へ書き出す。書込許可が必要。既定 overwrite:false。mode:auto/static はページが無くても JSON spec から生成する。",
+      "description": "export_component の結果をプロジェクト内（既定 out/exports/<story>/<format>/）へ書き出す。書込許可が必要。既定 overwrite:false。mode:auto/static はページが無くても保存済み snapshot、無ければ JSON spec から生成する。",
       "parameters": {
         "type": "object",
         "properties": {
@@ -692,7 +692,7 @@
     },
     {
       "name": "eval_node",
-      "description": "dev サーバーの worker_threads + vm で Node JS を実行する。require / process / fetch は既定で存在せず、allow で明示許可した機能だけ注入する（128MB / 既定 5 秒）。vm はセキュリティ境界ではない。STORYCANVAS_ALLOW_EVAL_NODE=1 が必要。",
+      "description": "使い捨ての子プロセス + vm で Node JS を実行し、timeout は SIGKILL で打ち切る。生の require / process / fetch は存在せず、allow で許可した capability API だけ注入する（fs=readText/readDir/stat/exists の読み取り専用、net=allowlist の fetch、os=情報取得、process=限定情報。128MB / 既定 5 秒 / 子プロセス 1 本ずつ直列）。child は廃止され E_DISABLED。vm はセキュリティ境界ではない。STORYCANVAS_ALLOW_EVAL_NODE=1 が必要。",
       "parameters": {
         "type": "object",
         "properties": {
@@ -716,7 +716,7 @@
                 "process"
               ]
             },
-            "description": "許可する機能。fs=ファイル, net=Socket/HTTP, child=子プロセス, os=OS 情報, process=限定 process"
+            "description": "許可する機能。fs=読み取り専用ファイル, net=allowlist の fetch, os=OS 情報, process=限定 process（child は廃止）"
           }
         },
         "required": [

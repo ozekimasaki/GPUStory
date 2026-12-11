@@ -2,12 +2,45 @@
 // Chrome / puppeteer は起動しない。各 verify スクリプトは run(ego) を export し、
 // scripts/run-ego.mjs から `ego-browser nodejs` 経由で実行する。
 import fs from 'node:fs/promises';
+import os from 'node:os';
 
 export const BASE = 'http://localhost:5174/';
 export const OUT = '/Users/hypersthene/lab/GPUStory-verify/';
 
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 export const median = (xs) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)];
+
+/**
+ * ホスト負荷のスナップショット。性能ゲートの判定不能判定に使う。
+ * contended は load average (1 分) がコア数の 70% を超えた状態。
+ */
+export function hostLoad() {
+  const [load1, load5, load15] = os.loadavg();
+  const cores = typeof os.availableParallelism === 'function' ? os.availableParallelism() : os.cpus().length;
+  const round = (n) => Math.round(n * 100) / 100;
+  return {
+    load1: round(load1),
+    load5: round(load5),
+    load15: round(load15),
+    cores,
+    ratio: round(load1 / cores),
+    contended: load1 > cores * 0.7,
+  };
+}
+
+/** KPI の環境記録。マシン差と負荷を JSON に残す。 */
+export function hostInfo() {
+  return {
+    platform: process.platform,
+    arch: process.arch,
+    release: os.release(),
+    cpu: os.cpus()[0]?.model ?? 'unknown',
+    cores: typeof os.availableParallelism === 'function' ? os.availableParallelism() : os.cpus().length,
+    memGB: Math.round((os.totalmem() / 1024 ** 3) * 10) / 10,
+    uptimeMin: Math.round(os.uptime() / 60),
+    ...hostLoad(),
+  };
+}
 
 export async function openSpace(ego, name = 'storycanvas verify') {
   const spaces = await ego.listTaskSpaces();

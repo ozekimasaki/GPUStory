@@ -1,7 +1,10 @@
 import type { StoryMeta } from '../stories/types';
+import { CAPTURE_PROPS } from './captureProps.ts';
 import { kebabCase, pascalCase } from './naming';
 import { argsRecord, propSpecs } from './serialize';
 import type { ExportModel, ExportNode, ExportVariant } from './types';
+
+export { CAPTURE_PROPS };
 
 const SKIP_TAGS = new Set(['script', 'style', 'link', 'meta', 'head', 'template', 'noscript', 'title', 'base']);
 const PRESERVE_TEXT = new Set(['pre', 'code', 'textarea']);
@@ -13,29 +16,6 @@ const ATTR_WHITELIST = new Set([
 ]);
 
 const BOOL_ATTRS = ['disabled', 'checked', 'selected', 'required', 'readonly', 'multiple', 'hidden', 'open', 'autofocus'];
-
-export const CAPTURE_PROPS = [
-  'display', 'position', 'top', 'right', 'bottom', 'left',
-  'width', 'height', 'min-width', 'max-width', 'min-height', 'max-height', 'box-sizing',
-  'margin-top', 'margin-right', 'margin-bottom', 'margin-left',
-  'padding-top', 'padding-right', 'padding-bottom', 'padding-left',
-  'flex-direction', 'flex-wrap', 'flex-grow', 'flex-shrink', 'flex-basis',
-  'justify-content', 'align-items', 'align-self', 'align-content',
-  'gap', 'row-gap', 'column-gap',
-  'grid-template-columns', 'grid-template-rows', 'grid-auto-flow', 'grid-column', 'grid-row',
-  'background-color', 'background-image', 'background-size', 'background-position', 'background-repeat',
-  'color', 'opacity',
-  'border-top-width', 'border-right-width', 'border-bottom-width', 'border-left-width',
-  'border-top-style', 'border-right-style', 'border-bottom-style', 'border-left-style',
-  'border-top-color', 'border-right-color', 'border-bottom-color', 'border-left-color',
-  'border-top-left-radius', 'border-top-right-radius', 'border-bottom-right-radius', 'border-bottom-left-radius',
-  'box-shadow', 'outline', 'outline-offset',
-  'font-family', 'font-size', 'font-weight', 'font-style', 'line-height', 'letter-spacing',
-  'text-align', 'text-decoration-line', 'text-transform', 'white-space', 'text-overflow', 'vertical-align',
-  'overflow-x', 'overflow-y', 'object-fit', 'object-position',
-  'transform', 'transform-origin', 'transition', 'cursor', 'pointer-events', 'visibility', 'z-index',
-  'list-style-type', 'list-style-position', 'aspect-ratio',
-];
 
 const INHERITED = new Set([
   'color', 'font-family', 'font-size', 'font-style', 'font-weight', 'letter-spacing', 'line-height',

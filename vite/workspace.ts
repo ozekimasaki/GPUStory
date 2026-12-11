@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { Worker } from 'node:worker_threads';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import type { IncomingMessage } from 'node:http';
 import type { Plugin } from 'vite';
 import { transform } from 'esbuild';
@@ -17,11 +18,46 @@ import { ERROR_CODES } from '../src/core/errors.ts';
 import { readWorkspaceFlags } from './flags';
 import type { WorkspaceState } from './flags';
 import { HttpError, atomicWrite, resolveWritePath } from './write-guard';
+import { permissionFlags } from './eval-policy.mjs';
+import { isStoryId } from './story-id.ts';
+import {
+  modelFromValid,
+  prepareUpload,
+  purgeSnapshots,
+  saveSnapshots,
+  snapshotProvenance,
+  validSnapshots,
+} from './export-snapshots';
+import type { SnapshotUpload } from './export-snapshots';
 
 const MAX_BODY = 8 * 1024 * 1024;
 const MAX_CODE = 64 * 1024;
+const EVAL_WORKER_PATH = fileURLToPath(new URL('./eval-node-worker.mjs', import.meta.url));
+const EVAL_CHILD_STDOUT_MAX = 512 * 1024;
+const EVAL_CHILD_STDERR_MAX = 8 * 1024;
+/** vm の timeout 後に子プロセスが応答する猶予。過ぎたら SIGKILL する。 */
+const EVAL_KILL_GRACE_MS = 750;
 const GENERATED_STORY_DIR = 'src/stories/generated';
 const GENERATED_COMPONENT_DIR = 'src/components/generated';
+/** ページのハートビートがこの時間届かなければ未接続として扱う。 */
+const PAGE_CAPS_TTL_MS = 10_000;
+
+function livePageCaps(state: WorkspaceState, now = Date.now()): PageCapabilities | null {
+  const page = state.pageCaps;
+  if (!page) return null;
+  const age = now - (page.updatedAt ?? 0);
+  return age <= PAGE_CAPS_TTL_MS ? page : null;
+}
+
+/** URL の 1 セグメントに encode された story id（`glisse%2Fbutton`）を戻す。 */
+function decodeStorySegment(segment: string | undefined): string {
+  if (!segment) return '';
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return '';
+  }
+}
 
 function readJson(req: IncomingMessage): Promise<unknown> {
   return new Promise((resolve, reject) => {
@@ -86,111 +122,6 @@ function audit(state: WorkspaceState, entry: Record<string, unknown>): void {
   }
 }
 
-const WORKER_SOURCE = `
-const { parentPort, workerData } = require('node:worker_threads');
-const vm = require('node:vm');
-const util = require('node:util');
-const { code, cwd, allow } = workerData;
-
-// vm はセキュリティ境界ではない。ここでは require / process / fetch を既定で渡さず、
-// 明示的に許可された機能だけを注入することで事故を防ぐ（README に残存リスクを記載）。
-const SANDBOX_BUILTINS = new Set([
-  'assert', 'buffer', 'crypto', 'events', 'path', 'querystring', 'stream',
-  'string_decoder', 'url', 'util', 'zlib',
-]);
-const ALLOW_MODULES = {
-  fs: ['fs', 'fs/promises'],
-  net: ['net', 'http', 'https', 'tls', 'dgram', 'dns'],
-  child: ['child_process'],
-  os: ['os'],
-};
-const allowedModules = new Set();
-for (const [cap, names] of Object.entries(ALLOW_MODULES)) {
-  if (allow.includes(cap)) for (const n of names) allowedModules.add(n);
-}
-const canRequire = allow.length > 0;
-
-const sandbox = { __logs: [] };
-if (canRequire) {
-  sandbox.__host = {
-    require: (name) => {
-      const key = String(name).replace(/^node:/, '');
-      if (!SANDBOX_BUILTINS.has(key) && !allowedModules.has(key)) {
-        throw new Error('require("' + name + '") は許可されていません（allow で fs/net/child/os/process を指定）');
-      }
-      return require('node:' + key);
-    },
-  };
-}
-if (allow.includes('process')) {
-  sandbox.__proc = Object.freeze({
-    cwd: () => cwd,
-    argv: ['node', 'eval_node'],
-    env: {},
-    platform: process.platform,
-    version: process.version,
-    arch: process.arch,
-  });
-}
-vm.createContext(sandbox, {
-  name: 'storycanvas-eval',
-  codeGeneration: { strings: false, wasm: false },
-});
-const bootstrap = [\`
-globalThis.console = Object.freeze({
-  log: (...a) => __logs.push(['log', a]),
-  info: (...a) => __logs.push(['info', a]),
-  warn: (...a) => __logs.push(['warn', a]),
-  error: (...a) => __logs.push(['error', a]),
-});
-\`];
-if (canRequire) {
-  bootstrap.push('globalThis.require = (name) => __host.require(name);');
-}
-if (allow.includes('process')) {
-  bootstrap.push('globalThis.process = __proc;');
-}
-vm.runInContext(bootstrap.join('\\n'), sandbox, { filename: 'eval_node-bootstrap.js' });
-
-const formatLogs = () => sandbox.__logs.slice(0, 200).map(([level, args]) => ({
-  level,
-  text: args.map((a) => {
-    try { return typeof a === 'string' ? a : util.inspect(a, { depth: 2 }); } catch { return String(a); }
-  }).join(' '),
-}));
-
-const safe = (value) => {
-  const seen = new WeakSet();
-  const text = JSON.stringify(value, (key, x) => {
-    if (typeof x === 'function') return '[function ' + (x.name || 'anonymous') + ']';
-    if (typeof x === 'bigint') return String(x) + 'n';
-    if (x instanceof Error) return { name: x.name, message: x.message, stack: x.stack };
-    if (typeof x === 'object' && x !== null) {
-      if (seen.has(x)) return '[circular]';
-      seen.add(x);
-    }
-    return x;
-  });
-  return text === undefined ? undefined : text;
-};
-(async () => {
-  try {
-    const wrapped = '(async () => {\\n' + code + '\\n})()';
-    const out = vm.runInContext(wrapped, sandbox, { filename: 'eval_node.js', timeout: workerData.timeoutMs });
-    const value = await out;
-    parentPort.postMessage({ ok: true, value: safe(value), logs: formatLogs() });
-  } catch (e) {
-    const timedOut = e && (e.code === 'ERR_SCRIPT_EXECUTION_TIMEOUT' || /Script execution timed out/.test(String(e && e.message)));
-    parentPort.postMessage({
-      ok: false,
-      error: String((e && e.stack) || e),
-      logs: formatLogs(),
-      code: timedOut ? 'E_TIMEOUT' : 'E_EXECUTION_FAILED',
-    });
-  }
-})();
-`;
-
 interface NodeEvalResult {
   ok: boolean;
   value?: string;
@@ -201,41 +132,133 @@ interface NodeEvalResult {
 
 const ALLOW_CAPS = new Set(['fs', 'net', 'child', 'os', 'process']);
 
-function runNodeEval(code: string, cwd: string, timeoutMs: number, allow: string[] = []): Promise<NodeEvalResult> {
-  const caps = [...new Set(allow.filter((a): a is string => typeof a === 'string' && ALLOW_CAPS.has(a)))];
+interface NodeEvalOptions {
+  write?: boolean;
+  writeRoots?: string[];
+  fetchOrigins?: string[];
+}
+
+/** eval は同時 1 実行。子プロセスを作り直すので、並行呼び出しは直列化する。 */
+let evalQueue: Promise<void> = Promise.resolve();
+
+function spawnNodeEval(
+  code: string,
+  cwd: string,
+  timeoutMs: number,
+  caps: string[],
+  options: NodeEvalOptions,
+): Promise<NodeEvalResult> {
+  const writeRoots = options.write === true ? (options.writeRoots ?? []) : [];
+  const flags = permissionFlags(cwd, EVAL_WORKER_PATH, writeRoots, caps.includes('net'));
+  const args = [...flags, '--max-old-space-size=128', EVAL_WORKER_PATH];
+  const input = JSON.stringify({
+    root: cwd,
+    code,
+    timeoutMs,
+    allow: caps,
+    write: options.write === true,
+    writeRoots,
+    fetchOrigins: options.fetchOrigins ?? [],
+  });
   return new Promise((resolve) => {
-    const worker = new Worker(WORKER_SOURCE, {
-      eval: true,
-      workerData: { code, cwd, allow: caps, timeoutMs },
-      resourceLimits: { maxOldGenerationSizeMb: 128, maxYoungGenerationSizeMb: 32 },
-    });
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = spawn(process.execPath, args, {
+        cwd,
+        env: { PATH: process.env.PATH ?? '/usr/bin:/bin' },
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+    } catch (e) {
+      resolve({ ok: false, error: `eval 子プロセスを起動できません: ${String(e)}`, logs: [], code: ERROR_CODES.INTERNAL });
+      return;
+    }
     let settled = false;
+    let stdout = '';
+    let stderr = '';
     const finish = (value: NodeEvalResult) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      if (!child.killed) child.kill('SIGKILL');
       resolve(value);
-      void worker.terminate();
     };
     const timer = setTimeout(
-      () => finish({ ok: false, error: `timeout ${timeoutMs}ms（worker を終了しました）`, logs: [], code: ERROR_CODES.TIMEOUT }),
-      timeoutMs,
+      () =>
+        finish({
+          ok: false,
+          error: `timeout ${timeoutMs}ms（子プロセスを kill しました）`,
+          logs: [],
+          code: ERROR_CODES.TIMEOUT,
+        }),
+      timeoutMs + EVAL_KILL_GRACE_MS,
     );
-    worker.once('message', (message) => finish(message as NodeEvalResult));
-    worker.once('error', (e) => {
-      const message = String((e as Error)?.stack ?? e);
-      const oom = /out of memory|memory limit/i.test(message);
+    child.stdout?.setEncoding('utf8');
+    child.stderr?.setEncoding('utf8');
+    child.stdout?.on('data', (chunk: string) => {
+      stdout += chunk;
+      if (stdout.length > EVAL_CHILD_STDOUT_MAX) {
+        finish({ ok: false, error: 'eval の出力が大きすぎます（512KB 超）', logs: [], code: ERROR_CODES.TOO_LARGE });
+      }
+    });
+    child.stderr?.on('data', (chunk: string) => {
+      if (stderr.length < EVAL_CHILD_STDERR_MAX) stderr += chunk.slice(0, EVAL_CHILD_STDERR_MAX - stderr.length);
+    });
+    child.once('error', (e) => {
+      finish({ ok: false, error: `eval 子プロセスでエラー: ${String(e)}`, logs: [], code: ERROR_CODES.EXECUTION_FAILED });
+    });
+    child.once('close', (exitCode, signal) => {
+      if (settled) return;
+      const lines = stdout.trim().split('\n').filter(Boolean);
+      const last = lines.at(-1);
+      if (last) {
+        try {
+          finish(JSON.parse(last) as NodeEvalResult);
+          return;
+        } catch {
+          // JSON でない stdout は下の診断へ落とす。
+        }
+      }
+      const oom = /heap limit|out of memory|Allocation failed/i.test(stderr);
       finish({
         ok: false,
-        error: oom ? `メモリ上限を超えました（128MB）: ${message}` : message,
+        error: oom
+          ? `メモリ上限を超えました（128MB）: ${stderr.slice(-500)}`
+          : `eval 子プロセスが終了しました（code ${exitCode ?? 'null'}${signal ? `, ${signal}` : ''}）${
+              stderr ? `: ${stderr.slice(-500)}` : ''
+            }`,
         logs: [],
         code: ERROR_CODES.EXECUTION_FAILED,
       });
     });
-    worker.once('exit', (code) => {
-      if (!settled) finish({ ok: false, error: `worker exited (${code})`, logs: [], code: ERROR_CODES.EXECUTION_FAILED });
-    });
+    // 子プロセスが early exit したときの EPIPE で親を落とさない。
+    child.stdin?.on('error', () => {});
+    child.stdin?.end(input);
   });
+}
+
+function runNodeEval(
+  code: string,
+  cwd: string,
+  timeoutMs: number,
+  allow: string[] = [],
+  options: NodeEvalOptions = {},
+): Promise<NodeEvalResult> {
+  const caps = [...new Set(allow.filter((a): a is string => typeof a === 'string' && ALLOW_CAPS.has(a)))];
+  if (caps.includes('child')) {
+    return Promise.resolve({
+      ok: false,
+      error: 'child は廃止されました。eval_node は外部プロセスを起動できません（E_DISABLED）',
+      logs: [],
+      code: ERROR_CODES.DISABLED,
+    });
+  }
+  const run = () => spawnNodeEval(code, cwd, timeoutMs, caps, options);
+  const next = evalQueue.then(run, run);
+  evalQueue = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  return next;
 }
 
 export function workspacePlugin(state: WorkspaceState): Plugin {
@@ -251,13 +274,14 @@ export function workspacePlugin(state: WorkspaceState): Plugin {
       handler(html) {
         // 書き込み時（Node）とページ読み込み時（ブラウザ）で同じ allowlist を使う。
         const origins = JSON.stringify(state.flags.fetchOrigins);
+        const evalPageMode = JSON.stringify(state.flags.evalPageMode);
         return {
           html,
           tags: [
             {
               tag: 'script',
               injectTo: 'head-prepend',
-              children: `window.__STORYCANVAS_FETCH_ORIGINS__=${origins};`,
+              children: `window.__STORYCANVAS_FETCH_ORIGINS__=${origins};window.__STORYCANVAS_EVAL_PAGE_MODE__=${evalPageMode};`,
             },
           ],
         };
@@ -320,6 +344,9 @@ export function workspacePlugin(state: WorkspaceState): Plugin {
             checkOrigin();
 
             if (head === 'capabilities' && req.method === 'GET') {
+              const now = Date.now();
+              const current = livePageCaps(state, now);
+              const stale = state.pageCaps && !current ? state.pageCaps : null;
               const payload: CapabilitiesPayload = {
                 protocol: AGENT_PROTOCOL,
                 server: {
@@ -331,12 +358,29 @@ export function workspacePlugin(state: WorkspaceState): Plugin {
                   roots: [...roots()],
                   exportDir: state.flags.exportDir,
                 },
-                page: state.pageCaps ? { ...state.pageCaps, updatedAt: state.pageCaps.updatedAt } : null,
+                page: current ? { ...current, updatedAt: current.updatedAt } : null,
+                ...(stale
+                  ? {
+                      pageStale: {
+                        clientId: stale.clientId,
+                        ageMs: Math.max(0, now - (stale.updatedAt ?? 0)),
+                      },
+                    }
+                  : {}),
               };
               return send(200, payload);
             }
 
             if (head === 'page-capabilities') {
+              // sendBeacon からの離脱通知（POST）と、明示的な DELETE の両方を受ける。
+              // clientId が一致するときだけ消し、他タブの能力を巻き込まない。
+              if (parts[1] === 'offline' || req.method === 'DELETE') {
+                const clientId = url.searchParams.get('clientId');
+                if (state.pageCaps && (!clientId || !state.pageCaps.clientId || state.pageCaps.clientId === clientId)) {
+                  state.pageCaps = null;
+                }
+                return send(204);
+              }
               if (req.method !== 'POST') return send(405, { error: 'POST only', code: ERROR_CODES.METHOD_NOT_ALLOWED });
               const body = await readJson(req);
               if (!isRecord(body) || typeof body.protocol !== 'number' || !Array.isArray(body.kinds)) {
@@ -355,6 +399,7 @@ export function workspacePlugin(state: WorkspaceState): Plugin {
                 kinds,
                 hasExportBuild: body.hasExportBuild === true,
                 clientId: typeof body.clientId === 'string' ? body.clientId.slice(0, 64) : undefined,
+                bootId: typeof body.bootId === 'string' ? body.bootId.slice(0, 64) : undefined,
                 updatedAt: Date.now(),
               };
               state.pageCaps = page;
@@ -502,6 +547,82 @@ export function workspacePlugin(state: WorkspaceState): Plugin {
               return send(200, { ok: true, storyId, deleted: files, reload: reload ? 'full' : 'none' });
             }
 
+            if (head === 'export' && parts[1] === 'snapshot') {
+              if (parts.length === 2) {
+                if (req.method !== 'POST') return send(405, { error: 'POST only', code: ERROR_CODES.METHOD_NOT_ALLOWED });
+                const body = await readJson(req);
+                if (!isRecord(body)) return send(400, { error: 'invalid snapshot', code: ERROR_CODES.INVALID_BODY });
+                const upload = body as unknown as SnapshotUpload;
+                const prepared = await prepareUpload(state, upload);
+                if (!prepared.ok) {
+                  throw new HttpError(422, `スナップショットを検証できません: ${prepared.reason}`, ERROR_CODES.INVALID_BODY);
+                }
+                const saved = await saveSnapshots(state, upload.storyId, prepared.records);
+                if (!saved.ok) {
+                  const label =
+                    saved.reason === 'story-size'
+                      ? 'story 合計'
+                      : saved.reason === 'total-size'
+                        ? '全体合計'
+                        : 'variant';
+                  return send(413, {
+                    error: `スナップショットが大きすぎます（${label} ${saved.bytes} bytes / 上限 ${saved.limit} bytes）`,
+                    code: ERROR_CODES.TOO_LARGE,
+                    reason: saved.reason,
+                    bytes: saved.bytes,
+                    limit: saved.limit,
+                  });
+                }
+                return send(200, { storyId: upload.storyId, ...saved });
+              }
+
+              const storyId = decodeStorySegment(parts[2]);
+              if (!isStoryId(storyId)) {
+                return send(400, { error: 'storyId をパスに使えません', code: ERROR_CODES.INVALID_ARGUMENT });
+              }
+              if (parts[3] === 'model') {
+                if (req.method !== 'GET') return send(405, { error: 'GET only', code: ERROR_CODES.METHOD_NOT_ALLOWED });
+                const saved = await validSnapshots(state, storyId);
+                const model = modelFromValid(saved.records);
+                if (!model) {
+                  throw new HttpError(
+                    422,
+                    `story ${storyId} の有効なスナップショットがありません。一度 live export してから再実行してください`,
+                    ERROR_CODES.DISABLED,
+                  );
+                }
+                return send(200, {
+                  storyId,
+                  model,
+                  provenance: snapshotProvenance(saved.records),
+                  count: saved.records.length,
+                });
+              }
+              if (req.method === 'DELETE') {
+                const removed = await purgeSnapshots(state, storyId);
+                return send(200, { ok: true, storyId, removed });
+              }
+              if (req.method !== 'GET') return send(405, { error: 'GET or DELETE only', code: ERROR_CODES.METHOD_NOT_ALLOWED });
+              const valid = await validSnapshots(state, storyId);
+              const includeTree = url.searchParams.get('include') === 'tree';
+              return send(200, {
+                storyId,
+                count: valid.records.length,
+                invalid: valid.invalid,
+                records: valid.records.map((record) => ({
+                  storyId: record.storyId,
+                  key: record.key,
+                  variantId: record.variant.id,
+                  variantIndex: record.variantIndex,
+                  axes: record.axes,
+                  capturedAt: record.capturedAt,
+                  fingerprint: record.fingerprint,
+                  sourcePath: record.sourcePath,
+                  ...(includeTree ? { variant: record.variant, story: record.story } : {}),
+                })),
+              });
+            }
+
             if (head === 'export' && parts[1] === 'static') {
               if (req.method !== 'POST') return send(405, { error: 'POST only', code: ERROR_CODES.METHOD_NOT_ALLOWED });
               const body = await readJson(req);
@@ -509,17 +630,38 @@ export function workspacePlugin(state: WorkspaceState): Plugin {
                 return send(400, { error: 'storyId が必要です', code: ERROR_CODES.INVALID_ARGUMENT });
               }
               const storyId = body.storyId;
-              if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(storyId)) {
+              if (!isStoryId(storyId)) {
                 throw new HttpError(400, `storyId をパスに使えません: ${storyId}`, ERROR_CODES.INVALID_ARGUMENT);
               }
               const dir = path.join(state.root, GENERATED_STORY_DIR);
               const abs = path.resolve(dir, `${storyId}.story.json`);
-              if (!abs.startsWith(dir + path.sep) || !fs.existsSync(abs)) {
-                throw new HttpError(404, `生成 story ${storyId} が見つかりません`, ERROR_CODES.NOT_FOUND);
+              const saved = await validSnapshots(state, storyId);
+              let model = modelFromValid(saved.records);
+              const provenance = model ? snapshotProvenance(saved.records) : '';
+              if (!model) {
+                if (!abs.startsWith(dir + path.sep) || !fs.existsSync(abs)) {
+                  // ソースが存在する TSX / CSF は「まだ live export していない」。
+                  // どの形式にも存在しない id は NOT_FOUND として区別する。
+                  const storiesDir = path.join(state.root, 'src/stories');
+                  const hasSource = [
+                    path.join(storiesDir, `${storyId}.story.tsx`),
+                    path.join(storiesDir, `${storyId}.stories.tsx`),
+                    // scaffold が生成した TSX も「素材はあるが snapshot 未作成」に含める。
+                    path.join(state.root, GENERATED_STORY_DIR, `${storyId}.story.tsx`),
+                  ].some((candidate) => fs.existsSync(candidate));
+                  if (!hasSource) {
+                    throw new HttpError(404, `story ${storyId} が見つかりません`, ERROR_CODES.NOT_FOUND);
+                  }
+                  throw new HttpError(
+                    422,
+                    `story ${storyId} の static 素材がありません。一度 live export してスナップショットを作るか、JSON spec の story にしてください`,
+                    ERROR_CODES.DISABLED,
+                  );
+                }
+                const raw = JSON.parse(await fsp.readFile(abs, 'utf8')) as StorySpecInput;
+                const spec = validateStorySpec(raw, { fetchOrigins: state.flags.fetchOrigins });
+                model = buildStaticExportModel(staticInputFromSpec(spec, `${GENERATED_STORY_DIR}/${storyId}.story.json`));
               }
-              const raw = JSON.parse(await fsp.readFile(abs, 'utf8')) as StorySpecInput;
-              const spec = validateStorySpec(raw, { fetchOrigins: state.flags.fetchOrigins });
-              const model = buildStaticExportModel(staticInputFromSpec(spec, `${GENERATED_STORY_DIR}/${storyId}.story.json`));
               const available = listExportFormats();
               const known = new Set(available.map((f) => f.id));
               const requested = body.all === true
@@ -550,7 +692,7 @@ export function workspacePlugin(state: WorkspaceState): Plugin {
                 componentName: model.componentName,
                 mode: 'static',
                 formats: available,
-                notes: model.notes,
+                notes: provenance ? [...model.notes, provenance] : model.notes,
                 output,
               });
             }
@@ -614,7 +756,11 @@ export function workspacePlugin(state: WorkspaceState): Plugin {
                 ? body.allow.filter((a): a is string => typeof a === 'string' && ALLOW_CAPS.has(a))
                 : [];
               const started = Date.now();
-              const result = await runNodeEval(body.code, state.root, timeoutMs, allow);
+              const result = await runNodeEval(body.code, state.root, timeoutMs, allow, {
+                write: state.flags.write,
+                writeRoots: state.flags.roots,
+                fetchOrigins: state.flags.fetchOrigins,
+              });
               audit(state, { tool: 'eval_node', bytes: body.code.length, ok: result.ok, allow });
               return send(200, { ...result, allow, ms: Date.now() - started });
             }
