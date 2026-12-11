@@ -55,7 +55,10 @@
     "verify:export-stale": "node scripts/run-ego.mjs scripts/verify-export-stale.mjs",
     "verify:view-text": "node scripts/run-ego.mjs scripts/verify-view-text.mjs",
     "verify:export-static": "node scripts/verify-export-static.mjs",
-    "verify:export-snapshot": "node scripts/run-ego.mjs scripts/verify-export-snapshot.mjs"
+    "verify:export-snapshot": "node scripts/run-ego.mjs scripts/verify-export-snapshot.mjs",
+    "build:storybook": "node cli/build-storybook.mjs",
+    "verify:build": "node scripts/run-ego.mjs scripts/verify-build.mjs",
+    "verify:refs": "node scripts/run-ego.mjs scripts/verify-refs.mjs"
   },
   "dependencies": {
     "@mdx-js/mdx": "^3.1.1",

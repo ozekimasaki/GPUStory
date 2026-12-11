@@ -8,3 +8,4 @@ dist/
 !.env.example
 /out/
 /.storycanvas/
+storybook-static/

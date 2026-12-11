@@ -14,6 +14,7 @@ import type {
 } from './types';
 import type { StorySource } from './loader';
 import { exportOrderOf } from './exportOrder';
+import { csfRawStoryFiles, csfStoryFiles } from 'virtual:sc-story-files';
 
 type AnyFn = (...args: any[]) => any;
 
@@ -192,12 +193,9 @@ export function csfToMeta(
   };
 }
 
-const modules = import.meta.glob('./**/*.stories.tsx', { eager: true }) as Record<string, Record<string, unknown>>;
-const rawModules = import.meta.glob('./**/*.stories.tsx', {
-  eager: true,
-  query: '?raw',
-  import: 'default',
-}) as Record<string, string>;
+// `.storybook/main.ts` の stories glob のうち `.stories.tsx` を virtual module が配る。
+const modules = csfStoryFiles as Record<string, Record<string, unknown>>;
+const rawModules = csfRawStoryFiles;
 
 export const csfSource: StorySource = {
   id: 'csf',

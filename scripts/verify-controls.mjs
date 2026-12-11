@@ -455,12 +455,13 @@ export async function run(ego) {
       actions: { names: regexState.actionNames, args: regexState.actionArgs },
       deepLink: { overridden: deep.panel.overridden, args: deep.url.args },
       errors: diag.errors,
+      extensionErrors: diag.extensionErrors,
       badResponses: diag.badResponses,
       failures,
       ok: failures.length === 0,
     };
     await fs.writeFile(`${DIR}controls-verify.json`, JSON.stringify(result, null, 2));
-    console.log(JSON.stringify({ ok: result.ok, failures, errors: diag.errors, badResponses: diag.badResponses }, null, 2));
+    console.log(JSON.stringify({ ok: result.ok, failures, errors: diag.errors, extensionErrors: diag.extensionErrors, badResponses: diag.badResponses }, null, 2));
     return { ok: result.ok };
   } finally {
     await finish(task);

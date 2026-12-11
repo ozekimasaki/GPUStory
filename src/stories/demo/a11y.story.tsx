@@ -3,7 +3,7 @@ import { defineStory } from '../defineStory';
 function Violations() {
   return (
     <div style={{ display: 'flex', gap: 8, alignItems: 'center', padding: 8 }}>
-      <img src="/backdrops/dawn.svg" width={80} height={48} />
+      <img src={`${import.meta.env.BASE_URL}backdrops/dawn.svg`} width={80} height={48} />
       <button type="button" data-testid="a11y-empty-button" />
       <input data-testid="a11y-unlabeled-input" />
       <span style={{ color: '#d0d0d0' }}>Low contrast text</span>
@@ -17,7 +17,7 @@ function Clean() {
       <button type="button" aria-label="Action">
         Action
       </button>
-      <img src="/backdrops/aurora.svg" width={80} height={48} alt="Aurora backdrop" />
+      <img src={`${import.meta.env.BASE_URL}backdrops/aurora.svg`} width={80} height={48} alt="Aurora backdrop" />
       <label>
         Name
         <input data-testid="a11y-labelled-input" />

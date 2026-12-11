@@ -6,7 +6,8 @@ const raws = import.meta.glob('../stories/**/*.stories.tsx', {
 }) as Record<string, string>;
 
 function normalize(path: string): string {
-  return path.replace(/^\.\//, '').replace(/^\.\.\/stories\//, '');
+  // 相対 glob（./・../stories/）と main config 由来の root 相対 glob（/src/stories/）を同じ key に揃える。
+  return path.replace(/^\.\//, '').replace(/^\.\.\/stories\//, '').replace(/^\/?(?:.*\/)?src\/stories\//, '');
 }
 
 const byPath = new Map<string, string>();

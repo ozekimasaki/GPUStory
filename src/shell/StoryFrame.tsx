@@ -16,9 +16,12 @@ interface StoryFrameProps {
   children: ReactNode;
 }
 
+// base path（`--base /sb/` など）でも解決できるよう BASE_URL を前置する。
+const asset = (path: string) => `${import.meta.env.BASE_URL}${path}`;
+
 const BACKDROP_SRC: Record<Backdrop, string> = {
-  gradient: '/backdrops/dawn.svg',
-  image: '/backdrops/aurora.svg',
+  gradient: asset('backdrops/dawn.svg'),
+  image: asset('backdrops/aurora.svg'),
 };
 
 function backgroundStyle(value: string): { background?: string; backgroundImage?: string; backgroundSize?: string } {

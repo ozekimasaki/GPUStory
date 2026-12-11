@@ -1,6 +1,7 @@
 import { useMemo, useState, type RefObject } from 'react';
 import { ChevronDown, ChevronRight, Clock3, Search, X } from 'lucide-react';
 import type { StoryIndexEntry } from '../stories/storyIndex';
+import { refHref, type RefIndexEntry } from '../stories/refs';
 import {
   buildStoryTree,
   filterStoryIndex,
@@ -12,6 +13,7 @@ import {
 
 interface SidebarProps {
   entries: readonly StoryIndexEntry[];
+  refEntries?: readonly RefIndexEntry[];
   focus: { storyId: string; variantId: string } | null;
   tags: readonly string[];
   recent: readonly string[];
@@ -124,6 +126,7 @@ function countEntries(group: NavGroup): number {
 
 export function Sidebar({
   entries,
+  refEntries = [],
   focus,
   tags,
   recent,
@@ -225,6 +228,30 @@ export function Sidebar({
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-1.5 py-1.5">
+        {!searching && refEntries.length > 0 && (
+          <section data-testid="sidebar-refs" className="mb-2">
+            <div className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wide text-[light-dark(#a1a1aa,#71717a)]">
+              Refs
+            </div>
+            {refEntries.map((entry) => (
+              <a
+                key={entry.id}
+                href={refHref(entry)}
+                target="_blank"
+                rel="noreferrer"
+                data-testid="sidebar-ref-entry"
+                data-ref-id={entry.refId}
+                data-entry-id={entry.id}
+                className={buttonBase}
+                title={`${entry.refTitle}: ${entry.title}`}
+              >
+                <span className="min-w-0 flex-1 truncate">
+                  {entry.refTitle} / {entry.title} / {entry.name}
+                </span>
+              </a>
+            ))}
+          </section>
+        )}
         {!searching && recentEntries.length > 0 && (
           <section data-testid="sidebar-recent" className="mb-2">
             <div className="flex items-center gap-1 px-2 pb-1 text-[10px] font-semibold uppercase tracking-wide text-[light-dark(#a1a1aa,#71717a)]">

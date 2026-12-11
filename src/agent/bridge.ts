@@ -7,6 +7,7 @@ import { capView, flatten } from './viewCap.ts';
 import type { PluginContext } from '../plugins/types';
 import type { AgentRequest, AgentResult, AgentViewPayload, MarkRecord } from '../../vite/agent';
 import type { MarkInput } from '../plugins/types';
+import { hasDevServer } from '../devServer';
 
 export interface AgentBridgeOptions {
   canvas: GpuCanvas;
@@ -215,6 +216,20 @@ export function startAgentBridge(opts: AgentBridgeOptions): AgentBridge {
   let poller: number | null = null;
   let heartbeat: number | null = null;
   let stopped = false;
+  // 静的ビルド（dev サーバー無し）では /__storycanvas が 404 になる。
+  // 印が無ければ最初から止め、あれば最初の失敗で採番とポーリングを止める。
+  let offline = !hasDevServer();
+
+  const goOffline = () => {
+    if (offline) return;
+    offline = true;
+    if (poller !== null) clearInterval(poller);
+    if (heartbeat !== null) clearInterval(heartbeat);
+    if (timer !== null) clearTimeout(timer);
+    poller = null;
+    heartbeat = null;
+    timer = null;
+  };
 
   const sync = () => {
     onStatus?.({ ageMs: lastAt ? Date.now() - lastAt : 0, marks: records.size });
@@ -243,7 +258,7 @@ export function startAgentBridge(opts: AgentBridgeOptions): AgentBridge {
       const payload = buildPayload();
       lastPayload = payload;
       lastAt = payload.updatedAt;
-      void fetch(`${base}${BASE}/view`, json(payload)).catch(() => {});
+      if (!offline) void fetch(`${base}${BASE}/view`, json(payload)).catch(() => {});
     } catch {
       // describe は canvas 未 ready で throw しうる。次の publish で再試行。
     }
@@ -553,20 +568,28 @@ export function startAgentBridge(opts: AgentBridgeOptions): AgentBridge {
     hasExportBuild: typeof (window as unknown as { __scExport?: { build?: unknown } }).__scExport?.build === 'function',
   });
 
-  const publishPageCapabilities = () => {
-    if (stopped) return;
-    void fetch(`${base}${BASE}/page-capabilities`, json(pageCapabilities())).catch(() => {});
+  const publishPageCapabilities = async (): Promise<boolean> => {
+    if (stopped || offline) return false;
+    try {
+      const r = await fetch(`${base}${BASE}/page-capabilities`, json(pageCapabilities()));
+      if (!r.ok) goOffline();
+      return r.ok;
+    } catch {
+      // 接続拒否は dev サーバーの再起動中のこともあるので、呼び出し側で再試行する。
+      return false;
+    }
   };
 
   const unpublishPageCapabilities = () => {
+    if (offline) return;
     // sendBeacon は POST のみ。専用の offline 経路で clientId を照合して消す。
-    const offline = `${base}${BASE}/page-capabilities/offline?clientId=${encodeURIComponent(clientId)}`;
+    const offlineUrl = `${base}${BASE}/page-capabilities/offline?clientId=${encodeURIComponent(clientId)}`;
     try {
       if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
-        navigator.sendBeacon(offline);
+        navigator.sendBeacon(offlineUrl);
         return;
       }
-      void fetch(offline, { method: 'POST', keepalive: true }).catch(() => {});
+      void fetch(offlineUrl, { method: 'POST', keepalive: true }).catch(() => {});
     } catch {
       // 離脱時は失敗しても TTL で回収される。
     }
@@ -601,12 +624,15 @@ export function startAgentBridge(opts: AgentBridgeOptions): AgentBridge {
   };
 
   const tick = async () => {
-    if (stopped) return;
+    if (stopped || offline) return;
     sync();
     if (document.hidden) return;
     try {
       const r = await fetch(`${base}${BASE}/requests`);
-      if (!r.ok) return;
+      if (!r.ok) {
+        goOffline();
+        return;
+      }
       const body = (await r.json()) as { requests: AgentRequest[] };
       for (const req of body.requests ?? []) {
         const result = await exec(req);
@@ -618,14 +644,26 @@ export function startAgentBridge(opts: AgentBridgeOptions): AgentBridge {
   };
 
   const boot = async () => {
-    publishPageCapabilities();
-    heartbeat = window.setInterval(publishPageCapabilities, 3000);
+    // 静的ホスティングでは page-capabilities が 404 になる。その場合は
+    // marks / view / requests の呼び出しを一切始めない（404 を出し続けない）。
+    let online = false;
+    for (let attempt = 0; attempt < 3 && !stopped && !offline; attempt += 1) {
+      online = await publishPageCapabilities();
+      if (online) break;
+      if (offline) return;
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+    if (!online || stopped || offline) return;
+    heartbeat = window.setInterval(() => void publishPageCapabilities(), 3000);
     window.addEventListener('pagehide', unpublishPageCapabilities);
     try {
       const r = await fetch(`${base}${BASE}/marks`);
       if (r.ok) {
         const body = (await r.json()) as { marks: MarkRecord[] };
         for (const record of body.marks ?? []) applyRecord(record);
+      } else {
+        goOffline();
+        return;
       }
     } catch {
       // 同上
@@ -634,7 +672,7 @@ export function startAgentBridge(opts: AgentBridgeOptions): AgentBridge {
   };
 
   void boot();
-  poller = window.setInterval(() => void tick(), 500);
+  if (!offline) poller = window.setInterval(() => void tick(), 500);
 
   (window as unknown as Record<string, unknown>).__scAgent = {
     publish: publishNow,

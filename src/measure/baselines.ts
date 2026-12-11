@@ -4,6 +4,7 @@ import type { StoryInstance } from '../stories/types';
 import type { BaselineMeta } from '../../vite/baselines';
 import { envInfo } from './memory';
 import { publish } from './report';
+import { hasDevServer } from '../devServer';
 
 const API = '/__storycanvas/baselines';
 
@@ -34,6 +35,8 @@ async function urlOf(img: ImageData): Promise<string> {
 }
 
 export async function listBaselines(): Promise<BaselineMeta[]> {
+  // 静的ビルドには baseline API が無い（404 を出さない）。
+  if (!hasDevServer()) return [];
   const r = await fetch(`${API}/`);
   if (!r.ok) throw new Error(`list baselines: ${r.status}`);
   const j = (await r.json()) as { baselines: BaselineMeta[] };

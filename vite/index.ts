@@ -6,16 +6,20 @@ import { aiPlugin } from './ai';
 import { defaultWorkspaceState } from './flags';
 import { workspacePlugin } from './workspace';
 import { docgenPlugin } from './docgen';
+import { mainConfigPlugin } from './mainConfig';
+import type { NormalizedMainConfig } from '../src/storybook/config.ts';
 
 export interface StorycanvasPluginOptions {
   baselinesDir?: string;
   agentDir?: string;
   marksDir?: string;
+  mainConfig?: NormalizedMainConfig;
 }
 
 export function storycanvasPlugin(opts: StorycanvasPluginOptions = {}): Plugin[] {
   const state = defaultWorkspaceState();
   return [
+    ...(opts.mainConfig ? [mainConfigPlugin(opts.mainConfig)] : []),
     baselinePlugin({ dir: opts.baselinesDir }),
     agentPlugin({
       dir: opts.agentDir,

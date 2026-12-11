@@ -1,14 +1,16 @@
-import { storyStore } from './store';
-import type { StoryMeta } from './types';
-import { csfSource } from './csf';
-import { specSource } from './specSource';
+import { storyStore } from './store.ts';
+import type { StoryMeta } from './types.ts';
+import { csfSource } from './csf.ts';
+import { specSource } from './specSource.ts';
+import { nativeStoryFiles } from 'virtual:sc-story-files';
 
 export interface StorySource {
   id: string;
   collect(): StoryMeta[] | Promise<StoryMeta[]>;
 }
 
-const modules = import.meta.glob('./**/*.story.tsx', { eager: true }) as Record<string, { meta?: unknown }>;
+// `.storybook/main.ts` の stories glob から Vite の virtual module が作る。
+const modules = nativeStoryFiles as Record<string, { meta?: unknown }>;
 
 function isStoryMeta(v: unknown): v is StoryMeta {
   if (!v || typeof v !== 'object') return false;

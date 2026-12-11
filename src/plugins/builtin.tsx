@@ -63,7 +63,12 @@ export const builtinPlugins: StorycanvasPlugin[] = [
     icon: GitCompare,
     placement: 'right',
     order: 40,
-    onActivate: (ctx) => ctx.actions.runVrt(),
+    // 一覧は dev サーバーの API なので、起動時ではなくパネルを開いたときに読む
+    // （静的ビルドでは /__storycanvas/baselines が無い）。
+    onActivate: (ctx) => {
+      ctx.actions.refreshBaselines();
+      ctx.actions.runVrt();
+    },
     render: (ctx) => (
       <VrtPanel
         result={ctx.vrt}

@@ -1417,6 +1417,37 @@ console error 0 / 4xx 0）。unit 92 tests / lint 28 files、`verify:*` 25 ス�
 KPI は **fail**（VRT 中央値 11,308 ms、DOM 中央値 57.6 fps、機能ゲートは pass）。
 証拠は `../GPUStory-verify/phase8/`。
 
+## Storybook v8 パリティ（Phase 9: 静的ビルドと composition）
+
+Phase 9 は `.storybook/main.ts`、静的 index.json、base path、SPA fallback、composition を実装する。
+
+- `.storybook/main.ts` の `stories` / `staticDirs` / `refs` / `docs.autodocs` / `base` /
+  `viteFinal` を dev と build の唯一の設定源にした。glob は root 相対へ直してから
+  `virtual:sc-main-config` / `virtual:sc-story-files` として配り、native と CSF を振り分ける。
+- dev は `${base}index.json` をブラウザなしの SSR で生成し、`staticDirs` を base 直下に配る。
+  `index.json` は v5 形式で、stories と docs を同じ entries に持つ。
+- `build:storybook` は `vite build` → SSR の `index.json` → staticDirs のコピー →
+  `404.html`（SPA fallback）を実行し、`--base` / `--out` を受ける。`index.html` の asset URL は
+  設定した base を参照する。
+- composition は main config の refs と `?refs=<url>[,<url>]` の一時 ref を読み、
+  `${url}/index.json` を平坦化して sidebar の Refs に `target=_blank` で並べる。
+  `getStoryHrefs` 相当（story / iframe / docs）は base path を保った URL を返す。
+- dev 専用機能は dev server の存在で切り替える。dev では transformIndexHtml が
+  `window.__STORYCANVAS_DEV_SERVER__` を注入し、静的ビルドでは注入されない。agent bridge は
+  静的ビルドで publish / poll を自己停止し、baseline 一覧は VRT を開いたときにだけ取得する。
+  画像 asset は `import.meta.env.BASE_URL` 基準で参照する。
+- `window.__scRefs` / `__scRefErrors` / `__scGetStoryHrefs` / `__scMainConfig` を公開し、
+  `verify:build` / `verify:refs` と unit 4 tests を追加した。
+
+検証（2026-12-11・ego lite）: `verify:build` 合格（静的 index が dev と同じ 97 stories / 2 docs、
+`/sb/` の deep link で 1 story / 1 variant / 4 インスタンス、base 反映、404 = index、
+staticDirs のコピー、0 error / 0 4xx）。`verify:refs` 合格（dev の `/index.json` が v5 で
+stories 97 / docs 2、ref 99 件の解決、sidebar の参照リンク 99 件が `target=_blank`、
+`getStoryHrefs` の base、0 error / 0 4xx）。`verify:*` 27 スイートと unit 96 tests も合格。
+KPI は **fail**（VRT 中央値 12,245 ms、DOM 中央値 57.8 fps、filmstrip heap +23 MB。
+baseline HTTP / HMR / filmstrip frames は pass。開始時 load 5.4/10、終了時 5.94/10 で quiet 判定。
+閾値と製品挙動は据え置き）。証拠は `../GPUStory-verify/phase9/`。
+
 ## 既知の制約
 
 外部要因または上流の挙動によるもので、このリポジトリの実装では解消できないもの。

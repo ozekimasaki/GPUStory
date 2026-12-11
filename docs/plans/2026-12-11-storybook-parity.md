@@ -778,3 +778,71 @@ kpi7.log）。
 
 証跡: `../GPUStory-verify/phase8/`（a11y-violations.png、a11y-clean.png、a11y-verify.json、
 gates.log、kpi8.log）。
+
+### Phase 9（2026-12-11）
+
+実装:
+
+- `.storybook/main.ts` を追加し、`stories` / `staticDirs` / `refs` / `docs.autodocs` / `base` /
+  `viteFinal` を dev と build の唯一の設定源にした。`src/storybook/config.ts` は Vite に依存せず
+  glob を root 相対へ直し、native（`*.story.tsx`）と CSF（`*.stories.tsx`）へ振り分ける。
+  `SC_BASE` / `SC_REFS_JSON` で環境ごとに上書きできる。
+- `vite/mainConfig.ts`: `virtual:sc-main-config` と `virtual:sc-story-files` を提供する。
+  後者は `import.meta.glob` を絶対パターンで生成し、key を root 相対へ揃える。dev では
+  `${base}index.json` を SSR（`server.ssrLoadModule`）で生成し、`staticDirs` を base 直下に配る。
+- `src/stories/serverIndex.ts`: ブラウザを起動せず `loader` と docs registry から index を作る。
+  `src/stories/loader.ts` / `csf.ts` は静的 glob ではなく virtual module を使う。
+- `cli/build-storybook.mjs`: `vite build` → SSR で `index.json` → `staticDirs` のコピー →
+  `404.html` に SPA fallback、という `storybook build` 相当を実装した。`--base` / `--out` 対応。
+  `index.html` は設定した base を参照する。
+- composition: `src/stories/refsPure.ts` に ref 一覧・`fetchRefIndex`・`refHref`・
+  `buildStoryHrefs` を純関数で置き、`refs.ts` が main config と組み合わせる。`?refs=<url>[,<url>]`
+  の一時 ref も扱う。sidebar に Refs セクションを追加し、`target=_blank` で参照先を開く。
+- `src/App.tsx` は refs を読み、`window.__scRefs` / `__scRefErrors` / `__scGetStoryHrefs` /
+  `__scMainConfig` を公開する。
+- `src/docs/storySource.ts` の path 正規化は root 相対 glob の key も受けるようにした
+  （`/src/stories/` を剥がす）。これは virtual module 化に伴う key 形式の互換で、表示は変えない。
+- 静的成果物から dev 専用機能を切り離した: `window.__STORYCANVAS_DEV_SERVER__` は dev の
+  `transformIndexHtml`（ctx.server があるとき）だけが注入する。`src/devServer.ts` の
+  `hasDevServer()` はそれを読み、agent bridge は dev server が無いとき publish/poll を
+  自己停止し、`listBaselines()` は空を返す。VRT パネルを開いたときだけ baseline を取り直す。
+  StoryFrame と a11y demo の画像は `import.meta.env.BASE_URL` 基準にした。
+- `scripts/verify-build.mjs` / `scripts/verify-refs.mjs` / `scripts/unit/refs.test.mjs`、
+  `build:storybook` / `verify:build` / `verify:refs` を追加した。
+
+検証:
+
+| ゲート | 結果 |
+|---|---|
+| `verify:build` | ok（97 stories / 2 docs、dev index と一致、`/sb/` deep link 4 instances、404=index、0 error / 0 4xx） |
+| `verify:refs` | ok（v5、97/2、ref 99 解決、sidebar 99 links、0 error / 0 4xx） |
+| typecheck / build / test | typecheck 0 / build 0 / unit 96 / contract 30 tools protocol 2 / lint 30 files |
+| `verify:*` スイート | 27/27 EXIT 0 |
+| `verify:kpi` | fail（VRT 中央値 12,245 ms、DOM 中央値 57.8 fps、heap 78→101 MB、baseline/HMR/frames pass、load 5.4→5.94/10 quiet。閾値据え置き） |
+
+テスト是正の根拠（製品側の挙動は緩めていない）:
+
+- `verify:build` の CLI 起動は `process.execPath` ではなく PATH の `node` を使う。ego の
+  nodejs で `process.execPath` が指すのは stdin 専用の "ego Helper (Node)" で、スクリプト引数を
+  取らないため。ビルド内容そのものは変えていない。
+- story 件数は固定値ではなく、同じ main config から dev の `/index.json` と build の
+  `index.json` の entry id 集合が一致することで判定した。Storybook の index は story export ごとに
+  1 entry（variant 単位）なので、meta 数ではなく entry 集合が正しい比較単位。
+  （仕様: Storybook の index.json v5 は 1 story = 1 entry、id は `title-slug--export-slug`。）
+- deep link の variant id は `Default`（CSF の export 名）を期待する。index id だけが slug 化
+  される（`csf-status-badge--default`）。これは Storybook の CSF の実挙動に合わせた期待値。
+- `verify:refs` の ref 件数は固定値ではなく、自身の index（stories + docs）を ref として
+  平坦化した数と一致することで判定した。ref 解決は main config が空でも `?refs=` で成立し、
+  ref 0 件の分岐もそのまま残している。製品の ref 解決は緩めていない。
+- `scripts/lib/ego-driver.mjs` の diagnostics は「ページの main world 由来の例外/console」だけを
+  失敗として数える。ego lite のプロファイルには 1Password / AdGuard / Acrobat の拡張が入っており、
+  content script の isolated world が遷移時に
+  「A listener indicated an asynchronous response ... message channel closed」を
+  unhandled rejection として投げることがある。根拠は `Runtime.exceptionThrown` の
+  `executionContextId` が `Runtime.executionContextCreated` の `auxData.isDefault=false` /
+  `origin=chrome-extension://…` に一致すること。文言では判定せず、発生元で分離し、
+  除外分は `extensionErrors` として JSON に残す。製品側の console / 例外の扱いは変えていない。
+
+証跡: `../GPUStory-verify/phase9/`（build-verify.json、deep-link.png、refs-verify.json、refs.png、
+suites.log、gates-static.log、kpi9.log、kpi-verify.json、kpi-vrt-panel.png、kpi-1000-stress.png、
+kpi-3000-stress.png）。

@@ -54,6 +54,8 @@ import { getProjectAnnotations, subscribeProjectAnnotations, subscribeAddons, ge
 import { addonPreviewAnnotations, getAddonSnapshot, isAddonTabId } from './stories/addons';
 import { setManagerActions, setManagerState } from './stories/addonHooks';
 import { buildStoryIndex, findIndexEntry, type StoryIndexEntry } from './stories/storyIndex';
+import { configuredRefs, mainConfig } from './stories/mainConfig';
+import { getStoryHrefs, loadRefIndex, type RefIndexEntry } from './stories/refs';
 import { autodocsEntries, docsPath, isDocsEntry, mergeDocsEntries, mdxDocsEntries, type DocsEntry } from './docs/registry';
 import { mdxDocFiles } from './docs/mdx';
 import { DocsView } from './docs/DocsView';
@@ -236,6 +238,21 @@ export function App() {
     const entry = resolveStoryPath(allIndex, params.get('path'));
     return entry ? { storyId: entry.storyId, variantId: entry.variantId } : null;
   });
+  const [refEntries, setRefEntries] = useState<RefIndexEntry[]>([]);
+  const [refErrors, setRefErrors] = useState<string[]>([]);
+  useEffect(() => {
+    if (!params.get('refs') && configuredRefs().length === 0) return;
+    let cancelled = false;
+    void loadRefIndex(location.search).then((result) => {
+      if (cancelled) return;
+      setRefEntries(result.entries);
+      setRefErrors(result.errors);
+      if (result.errors.length > 0) console.warn(`[storycanvas] refs failed: ${result.errors.join(' | ')}`);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const [sidebarState, setSidebarState] = useState(loadSidebarState);
   const [navOpen, setNavOpen] = useState(() => params.get('nav') !== '0');
   const [sidebarTag, setSidebarTag] = useState<string | null>(null);
@@ -664,9 +681,6 @@ export function App() {
       .then(setBaselines)
       .catch(() => setBaselines([]));
   }, []);
-  useEffect(() => {
-    refreshBaselines();
-  }, [refreshBaselines]);
 
   useEffect(() => {
     startHmrMonitor();
@@ -679,6 +693,10 @@ export function App() {
   useEffect(() => {
     const w = window as unknown as Record<string, unknown>;
     w.__scIndex = storyIndex;
+    w.__scRefs = refEntries;
+    w.__scRefErrors = refErrors;
+    w.__scGetStoryHrefs = getStoryHrefs;
+    w.__scMainConfig = mainConfig;
     w.__scDocsIndex = allIndex.filter((entry) => entry.type === 'docs');
     w.__scStoryModel = registry.stories.map((story) => ({
       ...summarizeStory(story),
@@ -694,7 +712,7 @@ export function App() {
       globalTypes: preview.globalTypes ?? {},
       parameters: preview.parameters ?? {},
     };
-  }, [storyIndex, allIndex, preview, registry]);
+  }, [storyIndex, allIndex, preview, registry, refEntries, refErrors]);
 
   useEffect(() => {
     const w = window as unknown as Record<string, unknown>;
@@ -1558,6 +1576,7 @@ export function App() {
       {navOpen && (
         <Sidebar
           entries={allIndex}
+          refEntries={refEntries}
           focus={focus}
           tags={indexTags}
           recent={sidebarState.recent}

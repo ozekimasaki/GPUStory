@@ -79,22 +79,49 @@ export async function installDiagnostics(page) {
 }
 
 export function createDiagnostics() {
-  return { errors: [], badResponses: [] };
+  const diag = { errors: [], badResponses: [], extensionErrors: [] };
+  // 複数回 collect しても world の対応を失わないように diag に保持する（JSON には出さない）。
+  Object.defineProperty(diag, '_worlds', { value: new Map(), enumerable: false });
+  return diag;
 }
 
-/** バッファ済みイベントを読み切って diagnostics に足す（読み取りでクリアされる）。 */
+/**
+ * バッファ済みイベントを読み切って diagnostics に足す（読み取りでクリアされる）。
+ *
+ * ego lite のプロファイルには拡張（1Password / AdGuard / Acrobat）が入っており、
+ * その content script の isolated world が遷移のたびに
+ * 「A listener indicated an asynchronous response ... message channel closed」
+ * を unhandled rejection として投げることがある。これは ego のプロファイル内の
+ * 拡張のメッセージングであり、アプリのコードではない。
+ * 根拠: Runtime.executionContextId 8 の例外は Runtime.executionContextCreated で
+ * auxData.isDefault=false / origin=chrome-extension://… の world に一致する。
+ * そのため例外と console は「ページの main world（isDefault=true）」由来だけを
+ * 失敗として数え、それ以外は extensionErrors に分けて残す（文言では判定しない）。
+ */
 export async function collectDiagnostics(page, diag) {
   const events = await page.events();
+  const worlds = diag._worlds ?? new Map(); // executionContextId -> isDefault
+  for (const e of events) {
+    if (e.method === 'Runtime.executionContextCreated') {
+      const ctx = e.params.context ?? {};
+      worlds.set(ctx.id, ctx.auxData?.isDefault !== false);
+    }
+  }
+  const fromPageWorld = (contextId) => contextId == null || worlds.get(contextId) !== false;
   for (const e of events) {
     if (e.method === 'Runtime.consoleAPICalled' && e.params.type === 'error') {
       const text = (e.params.args ?? [])
         .map((a) => a.value ?? a.description ?? '')
         .filter(Boolean)
         .join(' ');
-      if (text) diag.errors.push(text);
+      if (!text) continue;
+      if (fromPageWorld(e.params.executionContextId)) diag.errors.push(text);
+      else diag.extensionErrors.push(text);
     } else if (e.method === 'Runtime.exceptionThrown') {
       const d = e.params.exceptionDetails ?? {};
-      diag.errors.push(d.exception?.description ?? d.text ?? 'exception');
+      const text = d.exception?.description ?? d.text ?? 'exception';
+      if (fromPageWorld(d.executionContextId)) diag.errors.push(text);
+      else diag.extensionErrors.push(text);
     } else if (e.method === 'Network.responseReceived') {
       const status = e.params.response.status;
       if (status >= 400) diag.badResponses.push(`${status} ${e.params.response.url}`);
