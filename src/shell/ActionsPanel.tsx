@@ -62,7 +62,7 @@ export function ActionsPanel({ storyKey }: { storyKey: string | null }) {
           type="button"
           data-testid="actions-clear"
           onClick={clearActionLog}
-          className="rounded border border-border px-2 py-0.5 text-[11px] hover:bg-accent"
+          className="sc-ctl"
         >
           Clear
         </button>

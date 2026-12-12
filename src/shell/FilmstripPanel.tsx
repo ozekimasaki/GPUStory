@@ -48,18 +48,18 @@ export function FilmstripPanel({ state, canStart, onStart, onStop, onClear, onCl
         <span className="font-mono text-[10px] text-[light-dark(#71717a,#a1a1aa)]">{state.key ?? '未選択'}</span>
         <div className="ml-auto flex gap-1">
           {state.recording ? (
-            <button type="button" onClick={onStop} className="flex items-center gap-1 rounded border px-1.5 py-0.5" style={{ borderColor: 'light-dark(#e4e4e7,#2c2c31)' }}>
+            <button type="button" onClick={onStop} className="sc-ctl" style={{ borderColor: 'light-dark(#e4e4e7,#2c2c31)' }}>
               <Square size={11} aria-hidden /> 停止
             </button>
           ) : (
-            <button type="button" onClick={onStart} disabled={!canStart} className="flex items-center gap-1 rounded border px-1.5 py-0.5 disabled:opacity-40" style={{ borderColor: 'light-dark(#e4e4e7,#2c2c31)' }}>
+            <button type="button" onClick={onStart} disabled={!canStart} className="sc-ctl" style={{ borderColor: 'light-dark(#e4e4e7,#2c2c31)' }}>
               <Play size={11} aria-hidden /> 録画
             </button>
           )}
-          <button type="button" aria-label="フレームをクリア" onClick={onClear} className="rounded p-1 hover:bg-[light-dark(#f4f4f5,#27272a)]">
+          <button type="button" aria-label="フレームをクリア" onClick={onClear} className="sc-ctl sc-ctl-icon hover:bg-[light-dark(#f4f4f5,#27272a)]">
             <Trash size={11} aria-hidden />
           </button>
-          <button type="button" aria-label="閉じる" onClick={onClose} className="rounded p-1 hover:bg-[light-dark(#f4f4f5,#27272a)]">
+          <button type="button" aria-label="閉じる" onClick={onClose} className="sc-ctl sc-ctl-icon hover:bg-[light-dark(#f4f4f5,#27272a)]">
             <X size={11} aria-hidden />
           </button>
         </div>
@@ -80,7 +80,7 @@ export function FilmstripPanel({ state, canStart, onStart, onStop, onClear, onCl
             ))}
           </div>
           <div className="mt-2 flex items-center gap-2">
-            <label className="flex items-center gap-1">
+            <label className="flex min-h-8 items-center gap-1">
               <input type="checkbox" checked={autoplay} onChange={(e) => setAutoplay(e.target.checked)} />
               再生
             </label>

@@ -55,7 +55,7 @@ export function MarksPanel({ marks, canTarget, onAdd, onRemove, onResolved, onCl
           aria-label="markdown をコピー"
           data-testid="marks-copy"
           onClick={() => navigator.clipboard.writeText(marksMarkdown(marks))}
-          className="ml-auto rounded p-1 hover:bg-[light-dark(#f4f4f5,#27272a)]"
+          className="sc-ctl sc-ctl-icon ml-auto hover:bg-[light-dark(#f4f4f5,#27272a)]"
         >
           <Copy size={12} aria-hidden />
         </button>
@@ -64,7 +64,7 @@ export function MarksPanel({ marks, canTarget, onAdd, onRemove, onResolved, onCl
           aria-label="閉じる"
           data-testid="marks-close"
           onClick={onClose}
-          className="rounded p-1 hover:bg-[light-dark(#f4f4f5,#27272a)]"
+          className="sc-ctl sc-ctl-icon hover:bg-[light-dark(#f4f4f5,#27272a)]"
         >
           <X size={12} aria-hidden />
         </button>
@@ -76,7 +76,7 @@ export function MarksPanel({ marks, canTarget, onAdd, onRemove, onResolved, onCl
           aria-label="注釈の種類"
           data-testid="marks-kind"
           onChange={(e) => setKind(e.target.value as MarkRecord['kind'])}
-          className="h-7 rounded border bg-transparent px-1"
+          className="sc-field h-8 w-auto"
           style={{ borderColor: 'light-dark(#e4e4e7,#2c2c31)' }}
         >
           <option value="pin">pin</option>
@@ -88,14 +88,14 @@ export function MarksPanel({ marks, canTarget, onAdd, onRemove, onResolved, onCl
           aria-label="注釈のテキスト"
           data-testid="marks-text"
           placeholder={canTarget ? '選択中の要素に置く' : 'ビュー中央に置く'}
-          className="h-7 flex-1 rounded border bg-transparent px-2 outline-none"
+          className="sc-field h-8 flex-1"
           style={{ borderColor: 'light-dark(#e4e4e7,#2c2c31)' }}
         />
         <button
           type="button"
           data-testid="marks-add"
           onClick={() => void add()}
-          className="h-7 rounded border px-2 font-medium"
+          className="sc-ctl"
           style={{ borderColor: 'light-dark(#e4e4e7,#2c2c31)' }}
         >
           追加
@@ -113,7 +113,7 @@ export function MarksPanel({ marks, canTarget, onAdd, onRemove, onResolved, onCl
           >
             <span className="shrink-0 rounded bg-[light-dark(#f4f4f5,#27272a)] px-1 font-mono text-[10px]">{m.kind}</span>
             <span className={`min-w-0 flex-1 break-words ${m.resolved ? 'line-through' : ''}`}>{m.text || '(テキストなし)'}</span>
-            <label className="flex shrink-0 items-center gap-1 text-[10px]">
+            <label className="flex min-h-8 shrink-0 items-center gap-1 text-[10px]">
               <input
                 type="checkbox"
                 checked={!!m.resolved}
@@ -128,7 +128,7 @@ export function MarksPanel({ marks, canTarget, onAdd, onRemove, onResolved, onCl
               aria-label={`${m.id.slice(0, 8)} を削除`}
               data-testid={`mark-delete-${m.id}`}
               onClick={() => void onRemove(m.id)}
-              className="shrink-0 rounded p-0.5 hover:bg-[light-dark(#f4f4f5,#27272a)]"
+              className="sc-ctl sc-ctl-icon shrink-0 hover:bg-[light-dark(#f4f4f5,#27272a)]"
             >
               <Trash size={11} aria-hidden />
             </button>

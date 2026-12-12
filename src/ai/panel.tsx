@@ -56,7 +56,7 @@ export function AiPanel({ ctx, onClose }: { ctx: PluginContext; onClose: () => v
         >
           {status === null ? '…' : status.configured ? `live: ${status.model ?? 'model'}` : 'mock'}
         </span>
-        <button type="button" aria-label="閉じる" onClick={onClose} className="ml-auto rounded p-1 hover:bg-[light-dark(#f4f4f5,#27272a)]">
+        <button type="button" aria-label="閉じる" onClick={onClose} className="sc-ctl sc-ctl-icon ml-auto hover:bg-[light-dark(#f4f4f5,#27272a)]">
           <X size={12} aria-hidden />
         </button>
       </div>
@@ -96,7 +96,7 @@ export function AiPanel({ ctx, onClose }: { ctx: PluginContext; onClose: () => v
             type="button"
             disabled={running}
             onClick={() => void send(ex)}
-            className="rounded-full border px-2 py-0.5 text-[10px] disabled:opacity-40"
+            className="sc-chip disabled:opacity-40"
             style={{ borderColor: 'light-dark(#e4e4e7,#2c2c31)' }}
           >
             {ex}
@@ -116,14 +116,14 @@ export function AiPanel({ ctx, onClose }: { ctx: PluginContext; onClose: () => v
           onChange={(e) => setInput(e.target.value)}
           aria-label="AI への指示"
           placeholder="指示を入力"
-          className="h-7 flex-1 rounded border bg-transparent px-2 outline-none"
+          className="sc-field h-8 flex-1"
           style={{ borderColor: 'light-dark(#e4e4e7,#2c2c31)' }}
         />
         <button
           type="submit"
           disabled={running || !input.trim()}
           aria-label="送信"
-          className="flex h-7 items-center gap-1 rounded border px-2 font-medium disabled:opacity-40"
+          className="sc-ctl"
           style={{ borderColor: 'light-dark(#e4e4e7,#2c2c31)' }}
         >
           <Send size={11} aria-hidden />

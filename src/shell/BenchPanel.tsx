@@ -28,11 +28,11 @@ export function BenchPanel({ result, onClose }: BenchPanelProps) {
             type="button"
             aria-label="JSON をコピー"
             onClick={() => navigator.clipboard.writeText(JSON.stringify(result, null, 2))}
-            className="rounded p-1 hover:bg-[light-dark(#f4f4f5,#27272a)]"
+            className="sc-ctl sc-ctl-icon hover:bg-[light-dark(#f4f4f5,#27272a)]"
           >
             <Copy size={12} aria-hidden />
           </button>
-          <button type="button" aria-label="閉じる" onClick={onClose} className="rounded p-1 hover:bg-[light-dark(#f4f4f5,#27272a)]">
+          <button type="button" aria-label="閉じる" onClick={onClose} className="sc-ctl sc-ctl-icon hover:bg-[light-dark(#f4f4f5,#27272a)]">
             <X size={12} aria-hidden />
           </button>
         </div>

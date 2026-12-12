@@ -28,7 +28,7 @@ function DemoPanel({ storyId }: { storyId: string | null }) {
         type="button"
         data-testid="addon-demo-increment"
         onClick={() => setCount((n) => n + 1)}
-        className="w-fit rounded border border-border px-2 py-1"
+        className="sc-ctl w-fit"
       >
         increment
       </button>

@@ -82,11 +82,11 @@ export function VrtPanel({
             type="button"
             aria-label="JSON をコピー"
             onClick={() => navigator.clipboard.writeText(JSON.stringify({ result, baselineResult }, null, 2))}
-            className="rounded p-1 hover:bg-[light-dark(#f4f4f5,#27272a)]"
+            className="sc-ctl sc-ctl-icon hover:bg-[light-dark(#f4f4f5,#27272a)]"
           >
             <Copy size={12} aria-hidden />
           </button>
-          <button type="button" aria-label="閉じる" onClick={onClose} className="rounded p-1 hover:bg-[light-dark(#f4f4f5,#27272a)]">
+          <button type="button" aria-label="閉じる" onClick={onClose} className="sc-ctl sc-ctl-icon hover:bg-[light-dark(#f4f4f5,#27272a)]">
             <X size={12} aria-hidden />
           </button>
         </div>
@@ -120,7 +120,7 @@ export function VrtPanel({
       <div className="mt-3 border-t pt-2" style={{ borderColor: 'light-dark(#e4e4e7,#2c2c31)' }}>
         <div className="flex items-center gap-1">
           <h3 className="text-xs font-semibold">ベースライン</h3>
-          <button type="button" aria-label="一覧を更新" onClick={onRefreshBaselines} className="ml-auto rounded p-1 hover:bg-[light-dark(#f4f4f5,#27272a)]">
+          <button type="button" aria-label="一覧を更新" onClick={onRefreshBaselines} className="sc-ctl sc-ctl-icon ml-auto hover:bg-[light-dark(#f4f4f5,#27272a)]">
             <RefreshCw size={11} aria-hidden />
           </button>
         </div>
@@ -129,14 +129,14 @@ export function VrtPanel({
             value={label}
             onChange={(e) => setLabel(e.target.value)}
             aria-label="ベースラインラベル"
-            className="h-6 w-24 rounded border bg-transparent px-1.5 font-mono text-[11px] outline-none"
+            className="sc-field h-8 w-24 font-mono text-[11px]"
             style={{ borderColor: 'light-dark(#e4e4e7,#2c2c31)' }}
           />
           <button
             type="button"
             disabled={busy || !label}
             onClick={() => onSaveBaselines(label)}
-            className="h-6 rounded border px-2 font-medium disabled:opacity-40"
+            className="sc-ctl"
             style={{ borderColor: 'light-dark(#e4e4e7,#2c2c31)' }}
           >
             表示中を保存
@@ -145,7 +145,7 @@ export function VrtPanel({
             type="button"
             disabled={busy || !labels.includes(label)}
             onClick={() => onCompare(label)}
-            className="h-6 rounded border px-2 font-medium disabled:opacity-40"
+            className="sc-ctl"
             style={{ borderColor: 'light-dark(#e4e4e7,#2c2c31)' }}
           >
             比較
@@ -157,7 +157,7 @@ export function VrtPanel({
               key={l}
               type="button"
               onClick={() => setLabel(l)}
-              className={`rounded-full border px-1.5 py-0.5 font-mono text-[10px] ${l === label ? 'bg-[light-dark(#18181b,#fafafa)] text-[light-dark(#fafafa,#18181b)]' : ''}`}
+              className={`sc-chip font-mono ${l === label ? 'bg-[light-dark(#18181b,#fafafa)] text-[light-dark(#fafafa,#18181b)]' : ''}`}
               style={{ borderColor: 'light-dark(#e4e4e7,#2c2c31)' }}
             >
               {l} ({baselines.filter((b) => b.label === l).length})
@@ -181,7 +181,7 @@ export function VrtPanel({
                       type="button"
                       aria-label={`${e.key} のベースラインを削除`}
                       onClick={() => onDeleteBaseline(e.baselineId)}
-                      className="ml-auto rounded p-0.5 hover:bg-[light-dark(#f4f4f5,#27272a)]"
+                      className="sc-ctl sc-ctl-icon ml-auto hover:bg-[light-dark(#f4f4f5,#27272a)]"
                     >
                       <Trash size={10} aria-hidden />
                     </button>

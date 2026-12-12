@@ -44,7 +44,7 @@ function A11yPanel({ storyId, parameters }: { storyId: string | null; parameters
           data-testid="a11y-run"
           disabled={status === 'running'}
           onClick={run}
-          className="rounded border border-border px-2 py-1 font-medium disabled:opacity-50"
+          className="sc-ctl"
         >
           {status === 'running' ? 'axe 実行中…' : 'Run accessibility tests'}
         </button>
@@ -52,7 +52,7 @@ function A11yPanel({ storyId, parameters }: { storyId: string | null; parameters
           type="button"
           data-testid="a11y-clear"
           onClick={() => clearA11y(key)}
-          className="rounded px-2 py-1 text-muted-foreground hover:bg-accent"
+          className="sc-ctl text-muted-foreground"
         >
           Clear
         </button>
@@ -85,7 +85,7 @@ function A11yPanel({ storyId, parameters }: { storyId: string | null; parameters
                           type="button"
                           data-testid={`a11y-node-${violation.id}-${index}`}
                           onClick={() => highlight(node.target)}
-                          className="w-full break-all rounded px-1 text-left font-mono text-[10px] text-muted-foreground hover:bg-accent"
+                          className="min-h-8 w-full break-all rounded px-2 py-1 text-left font-mono text-[10px] text-muted-foreground hover:bg-accent"
                         >
                           {node.target.join(' ')}
                         </button>

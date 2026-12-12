@@ -90,10 +90,10 @@ export function InspectorPanel({
       <div className="flex items-center justify-between">
         <h2 className="text-xs font-semibold">Inspector</h2>
         <div className="flex gap-1">
-          <button type="button" onClick={onClear} className="rounded px-1.5 py-0.5 hover:bg-[light-dark(#f4f4f5,#27272a)]">
+          <button type="button" onClick={onClear} className="sc-ctl">
             クリア
           </button>
-          <button type="button" aria-label="閉じる" onClick={onClose} className="rounded p-1 hover:bg-[light-dark(#f4f4f5,#27272a)]">
+          <button type="button" aria-label="閉じる" onClick={onClose} className="sc-ctl sc-ctl-icon hover:bg-[light-dark(#f4f4f5,#27272a)]">
             <X size={12} aria-hidden />
           </button>
         </div>
@@ -105,7 +105,7 @@ export function InspectorPanel({
             <button
               type="button"
               onClick={() => onDrillTo(-1)}
-              className="rounded bg-[light-dark(#f4f4f5,#27272a)] px-1.5 py-0.5 font-mono text-[10px]"
+              className="min-h-8 rounded bg-[light-dark(#f4f4f5,#27272a)] px-2 py-1 font-mono text-[10px]"
             >
               {model.key ?? 'node'}
             </button>
@@ -115,7 +115,7 @@ export function InspectorPanel({
                 type="button"
                 onClick={() => onDrillTo(i)}
                 aria-current={i === model.crumbs.length - 1 ? 'location' : undefined}
-                className="rounded border px-1.5 py-0.5 font-medium hover:bg-[light-dark(#f4f4f5,#27272a)]"
+                className="min-h-8 rounded border px-2 py-1 font-medium hover:bg-[light-dark(#f4f4f5,#27272a)]"
                 style={{ borderColor: 'light-dark(#e4e4e7,#2c2c31)' }}
               >
                 {name}
@@ -129,7 +129,7 @@ export function InspectorPanel({
                   key={`${name}-${i}`}
                   type="button"
                   onClick={() => model.layers[i] && onSelect(model.layers[i])}
-                  className="rounded bg-[light-dark(#f4f4f5,#27272a)] px-1.5 py-0.5 text-[10px] text-[light-dark(#52525b,#d4d4d8)] hover:underline"
+                  className="min-h-8 rounded bg-[light-dark(#f4f4f5,#27272a)] px-2 py-1 text-[10px] text-[light-dark(#52525b,#d4d4d8)] hover:underline"
                 >
                   {name}
                 </button>
