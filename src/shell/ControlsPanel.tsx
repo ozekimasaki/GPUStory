@@ -45,7 +45,7 @@ function displayValueOf(control: ResolvedControl, value: unknown): unknown {
 }
 
 function inputClass(): string {
-  return 'rounded border border-border bg-background px-2 py-1 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring';
+  return 'sc-field text-xs text-foreground';
 }
 
 function ObjectControl({
@@ -115,13 +115,17 @@ function ArgControl({
   const control = row.control;
   if (control.kind === 'boolean') {
     return (
-      <input
-        id={id}
-        type="checkbox"
-        checked={!!value}
-        onChange={(event) => onSet(event.target.checked)}
-        className="h-4 w-4 accent-[light-dark(#18181b,#fafafa)]"
-      />
+      // スウォッチ自体は 16px のまま、クリック領域だけ 32px に広げる。
+      // 行ラベル（htmlFor）と合わせて、どちらを押しても切り替わる。
+      <label className="flex h-8 w-8 items-center justify-center">
+        <input
+          id={id}
+          type="checkbox"
+          checked={!!value}
+          onChange={(event) => onSet(event.target.checked)}
+          className="h-4 w-4 accent-[light-dark(#18181b,#fafafa)]"
+        />
+      </label>
     );
   }
   if (control.kind === 'number' || control.kind === 'range') {
@@ -136,7 +140,7 @@ function ArgControl({
     if (control.kind === 'range') {
       return (
         <div className="flex items-center gap-2">
-          <input id={id} type="range" {...common} className="min-w-0 flex-1 accent-[light-dark(#18181b,#fafafa)]" />
+          <input id={id} type="range" {...common} className="h-8 min-w-0 flex-1 accent-[light-dark(#18181b,#fafafa)]" />
           <output className="w-9 text-right font-mono text-[11px]">{Number.isFinite(numeric) ? numeric : 0}</output>
         </div>
       );
@@ -158,7 +162,7 @@ function ArgControl({
     const color = typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value) ? value : '#000000';
     return (
       <div className="flex items-center gap-2">
-        <input id={id} type="color" value={color} onChange={(event) => onSet(event.target.value)} className="h-7 w-10 rounded border border-border bg-background" />
+        <input id={id} type="color" value={color} onChange={(event) => onSet(event.target.value)} className="sc-color" />
         <span className="font-mono text-[11px] text-muted-foreground">{color}</span>
       </div>
     );
@@ -188,7 +192,7 @@ function ArgControl({
             const file = event.target.files?.[0];
             if (file) onSet(file);
           }}
-          className="max-w-56 text-[11px]"
+          className="h-8 max-w-56 text-[11px]"
         />
         {value instanceof File && <span className="truncate font-mono text-[10px]">{value.name}</span>}
       </div>
@@ -242,7 +246,7 @@ function ArgControl({
     return (
       <div className={control.kind === 'inline-radio' ? 'flex flex-wrap gap-3' : 'flex flex-col gap-1'}>
         {control.options.map((option, optionIdx) => (
-          <label key={`${String(option)}-${optionIdx}`} className="flex items-center gap-1.5 text-xs">
+          <label key={`${String(option)}-${optionIdx}`} className="flex min-h-8 items-center gap-2 py-1 text-xs">
             <input
               type="radio"
               name={id}
@@ -263,7 +267,7 @@ function ArgControl({
     return (
       <div className={control.kind === 'inline-check' ? 'flex flex-wrap gap-3' : 'flex flex-col gap-1'}>
         {control.options.map((option, optionIdx) => (
-          <label key={`${String(option)}-${optionIdx}`} className="flex items-center gap-1.5 text-xs">
+          <label key={`${String(option)}-${optionIdx}`} className="flex min-h-8 items-center gap-2 py-1 text-xs">
             <input
               type="checkbox"
               data-option-index={optionIdx}
@@ -353,7 +357,7 @@ export function ControlsPanel({
           data-testid="controls-reset"
           onClick={onResetAll}
           disabled={overridden.size === 0}
-          className="rounded border border-border px-2 py-0.5 text-[11px] hover:bg-accent disabled:opacity-40"
+          className="sc-ctl"
         >
           Reset
         </button>
@@ -370,9 +374,9 @@ export function ControlsPanel({
                   key={row.key}
                   data-testid={`controls-row-${row.key}`}
                   data-control-kind={row.control.kind}
-                  className="grid grid-cols-[minmax(90px,140px)_1fr_20px] items-start gap-2"
+                  className="grid grid-cols-[minmax(90px,140px)_1fr_36px] items-start gap-2"
                 >
-                  <label htmlFor={id} className="truncate pt-1 text-xs font-medium" title={row.description || undefined}>
+                  <label htmlFor={id} className="flex min-h-8 items-center truncate text-xs font-medium" title={row.description || undefined}>
                     {row.label}
                   </label>
                   <div className="min-w-0">
@@ -386,7 +390,7 @@ export function ControlsPanel({
                     aria-label={`${row.label} を既定値に戻す`}
                     title="既定値に戻す"
                     disabled={!overridden.has(row.key)}
-                    className="rounded p-0.5 text-muted-foreground hover:bg-accent disabled:invisible"
+                    className="sc-ctl sc-ctl-icon text-muted-foreground disabled:invisible"
                   >
                     ↺
                   </button>
