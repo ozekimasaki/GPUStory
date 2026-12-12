@@ -78,9 +78,37 @@ export async function run(ego, _args, opts = {}) {
     const dry = await call('create_story', { spec, dryRun: true });
     checks.dryRun = !dry.isError && dry.json?.storyId === STORY_ID && !(await exists(path.join(root, STORY_REL)));
 
-    const made = await call('create_story', { spec, dryRun: false, waitMs: 6000, reload: true });
-    checks.created = !made.isError && made.json?.registered === true && (await exists(path.join(root, STORY_REL)));
-    if (!checks.created) console.log('create_story', dry.text, made.text);
+    // 書込後の full reload は Vite の再コンパイルを含むため、固定 6 秒では
+    // 速いマシンでしか `registered` を観測できない。reload 自体を sentinel で待ち、
+    // registry 反映は reload 後の実データで確かめる（即時フラグは診断値として残す）。
+    const probeSet = await page.evaluate(() => {
+      window.__scReloadProbe = true;
+      return window.__scReloadProbe === true;
+    });
+    const made = await call('create_story', { spec, dryRun: false, waitMs: 15000, reload: true });
+    if (probeSet) {
+      await page.waitForFunction('window.__scReloadProbe === undefined', undefined, { timeout: 120000 });
+      await page.waitForFunction(
+        'typeof window.__scMountMs === "number" && window.__scCanvas && window.__scCanvas.getStats().pending === 0',
+        undefined,
+        { timeout: 120000 },
+      );
+    }
+    const registered = await waitFor(
+      async () => {
+        const r = await call('stories', { storyId: STORY_ID });
+        return r.json?.stories?.[0]?.id === STORY_ID;
+      },
+      { timeout: 25000, label: 'create_story の registry 反映' },
+    );
+    checks.created =
+      probeSet &&
+      !made.isError &&
+      made.json?.reload === 'full' &&
+      (await exists(path.join(root, STORY_REL))) &&
+      registered;
+    console.log('create_story registered (immediate):', made.json?.registered);
+    if (!checks.created) console.log('create_story', dry.text, made.text, { probeSet, registered });
 
     const listed = await call('stories', { storyId: STORY_ID });
     checks.listed = !listed.isError && listed.json?.stories?.[0]?.variants?.some((v) => v.id === 'default');
