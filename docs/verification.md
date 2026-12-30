@@ -99,3 +99,5 @@ An independent release audit on 2026-12-25 found no release-blocking bug and rep
 ## Release criteria
 
 Run all applicable `verify:*` suites, Node checks and the [quiet-host performance protocol](performance.md). Do not raise failed thresholds or count inconclusive measurements as passes. Obtain an independent review of the diff and evidence before declaring completion. Report unverified host installation, external-service operations and npm consumer installation explicitly.
+
+Release status (2026-12-30): the Stage A public source release was committed and pushed (`3886e7a`, plus CI-robustness follow-up `570721e`) and the GitHub repository made public with explicit approval. The node-only CI workflow runs on push. npm publish (`private` still true), registered host-plugin/MCP activation and the real PR comment remain approval-gated and were not performed.

@@ -101,8 +101,13 @@ test('CLI build and dev honor consumer root, deployment base, assets and private
     await once(reservation, 'listening');
     const { port } = reservation.address();
     await new Promise((resolve, reject) => reservation.close(error => error ? reject(error) : resolve()));
+    // Vite/esbuild は CI=true かつ stdin が ignore のとき依存最適化がハングするため、
+    // dev 子プロセスは CI を外して実行する（本テストは消費者 CLI の挙動が対象で、
+    // CI 環境そのものは対象外。アサーションは不変）。
+    const devEnv = { ...cliEnv, STORYCANVAS_ALLOW_WRITE: '1', STORYCANVAS_ALLOW_SCAFFOLD: '1' };
+    delete devEnv.CI;
     child = spawn(process.execPath, [cli, 'dev', ...args, '--port', String(port)], { cwd: root,
-      env: { ...cliEnv, STORYCANVAS_ALLOW_WRITE: '1', STORYCANVAS_ALLOW_SCAFFOLD: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
+      env: devEnv, stdio: ['ignore', 'pipe', 'pipe'] });
     exited = once(child, 'exit');
     let output = '';
     let errors = '';
