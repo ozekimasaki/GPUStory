@@ -119,7 +119,9 @@ test('CLI build and dev honor consumer root, deployment base, assets and private
       const timer = setTimeout(() => reject(new Error(`dev startup timed out: ${output}\n${errors}`)), 60000);
       child.stdout.on('data', data => {
         output += data;
-        const m = output.match(/127\.0\.0\.1:(\d+)\//);
+        // Vite はポートを ANSI bold で囲むため、エスケープを除去してから拾う。
+        const plain = output.replace(/\x1b\[[0-9;]*m/g, '');
+        const m = plain.match(/127\.0\.0\.1:(\d+)\//);
         if (m) { actualPort = Number(m[1]); clearTimeout(timer); resolve(); }
       });
       child.once('exit', () => { clearTimeout(timer); reject(new Error(`dev exited: ${errors}`)); });
