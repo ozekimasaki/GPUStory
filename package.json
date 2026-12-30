@@ -1,6 +1,5 @@
 {
   "name": "@ozekimasaki/storycanvas",
-  "private": true,
   "version": "0.1.0",
   "description": "An interactive UI catalog on an infinite canvas, controlled through MCP and CLI.",
   "license": "MIT",
