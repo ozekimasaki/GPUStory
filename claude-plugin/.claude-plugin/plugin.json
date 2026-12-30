@@ -2,11 +2,17 @@
   "name": "storycanvas",
   "displayName": "StoryCanvas",
   "icon": ".claude-plugin/icon.png",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "StoryCanvas の無限キャンバスを操作する。表示・検索・撮影・注釈の追加と解決・PR コメント投稿・AI によるセル操作を MCP 経由で提供する。",
   "author": {
     "name": "Masaki Ozeki"
   },
   "repository": "https://github.com/ozekimasaki/GPUStory",
-  "keywords": ["storycanvas", "canvas", "mcp", "review", "annotation"]
+  "keywords": [
+    "storycanvas",
+    "canvas",
+    "mcp",
+    "review",
+    "annotation"
+  ]
 }
