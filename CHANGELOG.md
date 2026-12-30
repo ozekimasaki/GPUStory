@@ -34,4 +34,6 @@
 - Make the empty-state keyboard-focus gate robust to password-manager extensions injecting tab stops (bounded Tab to the clear button, unchanged `:focus-visible` assertion), and re-validate the driver-dependent browser suites after the shared ego-driver refactor.
 - Make the preview-api mobile `?` shortcut gate robust to the first story re-autofocusing an input after Escape clears the query (longer settle + blur before `?`, unchanged dialog assertion); complete the full serial browser push gate plus `tsc --noEmit` and `vite build` on the current code.
 
-Registered-host external-agent validation, real external-service operations and a passing formal performance series remain release gates. This entry does not assert that the product has shipped.
+- Publish to npm as `@maigo999/storycanvas@0.1.0` (public GitHub source release plus registry package); a fresh registry consumer install verifies the installed bins and all 30 MCP tools.
+
+Registered-host external-agent validation and real external-service operations (real PR comment) remain approval-gated. The DOM 300 ≥60 fps target is still missed and documented; the VRT 100 target is met.
