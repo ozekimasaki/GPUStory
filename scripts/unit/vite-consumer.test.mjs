@@ -107,18 +107,20 @@ test('CLI build and dev honor consumer root, deployment base, assets and private
     let output = '';
     let errors = '';
     child.stderr.on('data', data => { errors += data; });
-    await Promise.race([
-      new Promise((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error(`dev startup timed out: ${output}\n${errors}`)), 15000);
-        child.stdout.on('data', data => {
-          output += data;
-          if (output.includes(`:${port}/`)) { clearTimeout(timer); resolve(); }
-        });
-        child.once('exit', () => { clearTimeout(timer); reject(new Error(`dev exited: ${errors}`)); });
-        child.once('error', error => { clearTimeout(timer); reject(error); });
-      }),
-    ]);
-    const base = `http://127.0.0.1:${port}`;
+    // CI は依存最適化が遅く、Vite が要求と別のポートに bind することもあるため、
+    // 実際に出力された Local URL のポートを拾って待つ（タイムアウトは余裕を持たせる）。
+    let actualPort = port;
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`dev startup timed out: ${output}\n${errors}`)), 60000);
+      child.stdout.on('data', data => {
+        output += data;
+        const m = output.match(/127\.0\.0\.1:(\d+)\//);
+        if (m) { actualPort = Number(m[1]); clearTimeout(timer); resolve(); }
+      });
+      child.once('exit', () => { clearTimeout(timer); reject(new Error(`dev exited: ${errors}`)); });
+      child.once('error', error => { clearTimeout(timer); reject(error); });
+    });
+    const base = `http://127.0.0.1:${actualPort}`;
     const response = await fetch(`${base}/catalog/`);
     assert.equal(response.status, 200);
     assert.match(await response.text(), /StoryCanvas/);
@@ -127,7 +129,7 @@ test('CLI build and dev honor consumer root, deployment base, assets and private
     assert.equal(Object.keys((await indexResponse.json()).entries).length, 1);
     assert.equal(await (await fetch(`${base}/catalog/asset.txt`)).text(), 'consumer asset');
     assert.equal((await fetch(`${base}/__storycanvas/agent/capabilities`)).status, 403);
-    const token = (await fs.readFile(path.join(root, '.storycanvas', `agent-token-${port}`), 'utf8')).trim();
+    const token = (await fs.readFile(path.join(root, '.storycanvas', `agent-token-${actualPort}`), 'utf8')).trim();
     assert.match(token, /^[a-f0-9]{64}$/);
     assert.equal((await fetch(`${base}/__storycanvas/agent/capabilities`, { headers: { 'x-storycanvas-token': token } })).status, 200);
     const created = await fetch(`${base}/__storycanvas/agent/scaffold/story`, {
