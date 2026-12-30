@@ -54,7 +54,7 @@ export function readWorkspaceFlags(root: string, mode: string): WorkspaceFlags {
       ? csv(env.STORYCANVAS_ALLOW_ORIGINS)
       : ['http://localhost:5174', 'http://127.0.0.1:5174'],
     fetchOrigins: csv(env.STORYCANVAS_FETCH_ORIGINS),
-    evalPageMode: env.STORYCANVAS_EVAL_PAGE_MODE === 'worker' ? 'worker' : 'dom',
+    evalPageMode: env.STORYCANVAS_EVAL_PAGE_MODE === 'dom' ? 'dom' : 'worker',
     audit: on(env.STORYCANVAS_AUDIT),
   };
 }
@@ -73,7 +73,7 @@ export function defaultWorkspaceState(): WorkspaceState {
       exportDir: 'out/exports',
       origins: ['http://localhost:5174', 'http://127.0.0.1:5174'],
       fetchOrigins: [],
-      evalPageMode: 'dom',
+      evalPageMode: 'worker',
       audit: false,
     },
     pageCaps: null,

@@ -19,12 +19,13 @@
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { missingExplicitResults } from './lib/explicit-result.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const jsonOut = process.argv.includes('--json');
 const quiet = process.argv.includes('--quiet');
 
-const RULES = ['ja-message-match', 'raw-sleep', 'raw-element-id'];
+const RULES = ['ja-message-match', 'raw-sleep', 'raw-element-id', 'explicit-result', 'machine-path'];
 const JA = /[\u3040-\u30ff\u3400-\u9fff\uff66-\uff9f]/;
 
 function loadAllow() {
@@ -160,25 +161,29 @@ function scanFile(rel, source, configAllow) {
       findings.push({ file: rel, line: index + 1, rule, detail, code: line.trim().slice(0, 200) });
     };
 
-    // (b) タイマー直書き。文字列とコメントを落としたコードだけを見る。
     const code = codeOnly[index] ?? '';
     const timer = /\b(setTimeout|setInterval|sleep)\s*\(/.exec(code);
     if (timer) push('raw-sleep', `${timer[1]}() を直接呼んでいます（waitFor で条件を待つ）`);
 
-    // (a) 正規表現内の日本語は文言一致。文字列を落としても残るのは regex リテラル。
     if (JA.test(code)) push('ja-message-match', '日本語を含む正規表現で文言を判定しています（error code で判定する）');
 
-    // (a) 文字列での比較・部分一致。
     const text = commentsStripped[index] ?? '';
+    if (/\/(?:Users|home)\/[^\s/'"`]+\/|[a-z]:\\{1,2}Users\\{1,2}/i.test(text)) {
+      push('machine-path', '機械固有のパスを使っています（BASE / OUT / import.meta.url から解決する）');
+    }
     const cmp =
       /\.(includes|startsWith|endsWith|indexOf)\(\s*['"`][^'"`\n]*[\u3040-\u30ff\u3400-\u9fff][^'"`\n]*['"`]/.exec(text) ??
       /(?:===|!==|==|!=)\s*['"`][^'"`\n]*[\u3040-\u30ff\u3400-\u9fff][^'"`\n]*['"`]/.exec(text) ??
       /['"`][^'"`\n]*[\u3040-\u30ff\u3400-\u9fff][^'"`\n]*['"`]\s*(?:===|!==|==|!=)/.exec(text);
     if (cmp) push('ja-message-match', '日本語の文字列で一致を判定しています（error code で判定する）');
 
-    // (c) 要素 id の直書き。
     const id = /(['"`])e\d{1,6}\1/.exec(text);
     if (id) push('raw-element-id', `要素 id ${id[0]} を直書きしています（freshFind / withTarget で取得する）`);
+  }
+  if (/^scripts\/verify-/.test(rel) && !allowFor('explicit-result')) {
+    for (const line of missingExplicitResults(source, rel)) {
+      findings.push({ file: rel, line, rule: 'explicit-result', detail: 'run は明示的な ok を持つ結果を返す必要があります', code: original[line - 1]?.trim() ?? '' });
+    }
   }
   return findings;
 }

@@ -19,6 +19,7 @@ export interface BenchResult {
   heapAfterMB: number | null;
   atlasLayersUsed: number;
   lostPixels: number;
+  waypoints: { index: number; frames: number; avgFps: number; p95Ms: number }[];
   env: ReturnType<typeof envInfo>;
 }
 
@@ -60,6 +61,8 @@ export async function runBench(
 
   const heapBeforeMB = heapMB();
   const deltas: number[] = [];
+  const waypointsOut: BenchResult['waypoints'] = [];
+  let segDeltas: number[] = [];
   const start = performance.now();
   let wpIndex = 0;
   let wpStart = start;
@@ -69,7 +72,9 @@ export async function runBench(
 
   await new Promise<void>((resolve) => {
     const tick = (now: number) => {
-      deltas.push(now - last);
+      const delta = now - last;
+      deltas.push(delta);
+      segDeltas.push(delta);
       last = now;
       const wp = waypoints[wpIndex];
       const elapsed = now - wpStart;
@@ -88,6 +93,15 @@ export async function runBench(
           canvas.setSelection(view.slice(0, 12));
         }
         if (elapsed >= wp.moveMs + wp.holdMs) {
+          const segSorted = [...segDeltas].sort((a, b) => a - b);
+          const segSum = segDeltas.reduce((a, b) => a + b, 0);
+          waypointsOut.push({
+            index: wpIndex,
+            frames: segDeltas.length,
+            avgFps: segSum ? Math.round((segDeltas.length / segSum) * 1000 * 10) / 10 : 0,
+            p95Ms: Math.round(percentile(segSorted, 0.95) * 100) / 100,
+          });
+          segDeltas = [];
           wpIndex++;
           wpStart = now;
           from = canvas.getCamera();
@@ -122,6 +136,7 @@ export async function runBench(
     heapAfterMB: heapMB(),
     atlasLayersUsed: stats.atlasLayersUsed,
     lostPixels: stats.lostPixels ?? 0,
+    waypoints: waypointsOut,
     env: envInfo(),
   };
   publish('storycanvasBench', result);

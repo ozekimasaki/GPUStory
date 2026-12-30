@@ -76,7 +76,7 @@ async function selectVariant(page, variantId) {
 
 export async function run(ego) {
   await fs.mkdir(DIR, { recursive: true });
-  const { task, page } = await openSpace(ego, 'storycanvas a11y verify');
+  const { task, page } = await openSpace(ego);
   const diagnostics = createDiagnostics();
   const failures = [];
   const result = { ok: false, failures, errors: [], badResponses: [] };
@@ -91,7 +91,6 @@ export async function run(ego) {
       { settle: 1200 },
     );
 
-    // 1. 違反 story: パネルから axe を実行し、違反と axe のルール id が出る。
     const ready = await waitFor(
       async () => {
         const snap = await snapshot(page);
@@ -115,7 +114,6 @@ export async function run(ego) {
     need(bad.summary?.includes('violations'), `summary: ${bad.summary}`);
     await page.screenshot({ path: `${DIR}a11y-violations.png` });
 
-    // 2. 違反ノードを押すと highlight addon が対象を強調する。
     const firstNode = await page.evaluate(() => {
       const el = document.querySelector('[data-testid^="a11y-node-"]');
       if (!el) return false;
@@ -132,7 +130,6 @@ export async function run(ego) {
     );
     need(lit.highlighted > 0, 'highlighted nodes after click: 0');
 
-    // 3. 無違反 story: 0 件になる。
     need(await selectVariant(page, 'clean'), 'select clean variant');
     await waitFor(
       async () => {
@@ -153,7 +150,6 @@ export async function run(ego) {
     need(clean.empty, 'clean empty state missing');
     await page.screenshot({ path: `${DIR}a11y-clean.png` });
 
-    // 4. parameters.a11y.disable / manual。
     need(await selectVariant(page, 'disabled'), 'select disabled variant');
     const disabled = await waitFor(
       async () => {
@@ -173,6 +169,47 @@ export async function run(ego) {
       { label: 'a11y manual', timeout: 15000 },
     );
     need(manual.manual, 'manual notice missing');
+
+    await gotoReady(page, withParams({ mode: 'dom', cap: '1000' }));
+    await page.evaluate(() => {
+      window.__scVerifyAa = null;
+      void (async () => {
+        const { loadAxe, runAxeOn } = await import('/src/a11y/axe.ts');
+        const { a11yRoots } = await import('/src/a11y/runner.ts');
+        const options = { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'] } };
+        const simplify = (report) => report.violations.map(({ id, impact, nodes }) => ({
+          id, impact, nodes: nodes.map(({ target, html, failureSummary }) => ({ target, html, failureSummary })),
+        }));
+        const axe = await loadAxe();
+        const shell = simplify(await axe.run({ include: [document], exclude: [['.sc-frame']] }, options));
+        const roots = a11yRoots(null).filter((root) => root.checkVisibility());
+        const excluded = [];
+        const frames = [];
+        for (const root of roots) {
+          const frame = root.closest('.sc-frame');
+          const key = frame.closest('[data-sc-key]')?.getAttribute('data-sc-key');
+          if (!key) throw new Error('AA frame has no instance key');
+          if (frame.dataset.storyId === 'demo/a11y' && frame.dataset.variantId === 'violations') {
+            excluded.push(key);
+            continue;
+          }
+          frames.push({ key, violations: simplify(await runAxeOn([root], options)) });
+        }
+        return { shell, frames, excluded, expected: window.__scLayout.instances.length };
+      })().then((report) => { window.__scVerifyAa = { report }; }, (error) => { window.__scVerifyAa = { error: String(error) }; });
+    });
+    await page.waitForFunction(() => window.__scVerifyAa !== null, undefined, { timeout: 240000 });
+    const scan = await page.evaluate(() => window.__scVerifyAa);
+    if (scan.error) throw new Error(scan.error);
+    result.aa = scan.report;
+    need(result.aa.frames.length > 0, 'AA gate checked no story frames');
+    need(result.aa.excluded.length > 0, 'AA gate intentional violation fixture missing');
+    need(result.aa.frames.length + result.aa.excluded.length === result.aa.expected, `AA coverage: ${result.aa.frames.length + result.aa.excluded.length}/${result.aa.expected}`);
+    need(result.aa.shell.length === 0, `shell AA violations: ${result.aa.shell.map((v) => v.id).join(',')}`);
+    for (const frame of result.aa.frames) {
+      need(frame.violations.length === 0, `frame AA violations ${frame.key}: ${frame.violations.map((v) => v.id).join(',')}`);
+    }
+    await page.screenshot({ path: `${DIR}a11y-shell.png` });
 
     // 5. GPU モードの frame は content-visibility: hidden で axe が検査できない。
     //    「違反 0」と誤って表示せず、モードの制約を明示する。

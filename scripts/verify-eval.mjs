@@ -1,6 +1,6 @@
 // eval_page / eval_node の検証。
 //
-// 1) DOM モード（既定）のサーバー: ページ sandbox の分離と timeout、eval_node の
+// 1) DOM モード（明示 opt-in）のサーバー: ページ sandbox の分離と timeout、eval_node の
 //    capability API（読み取り専用 fs / net 拒否 / child 廃止 / 呼び出し上限 /
 //    サイズ上限 / 子プロセスの timeout kill / OOM）。
 // 2) worker モード + write 許可のサーバー: Blob Worker の timeout がメインスレッドを
@@ -14,7 +14,7 @@ import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { openSpace, finish, gotoReady } from './lib/ego-driver.mjs';
+import { OUT, openSpace, finish, gotoReady } from './lib/ego-driver.mjs';
 import { startVite } from './lib/verify-server.mjs';
 import { callTool, expectErrorCode, waitFor } from './lib/e2e-kit.mjs';
 import { ERROR_CODES } from '../src/core/errors.ts';
@@ -59,7 +59,7 @@ export async function run(ego, _args, opts = {}) {
       root,
       port: PORT,
       node: nodePath,
-      env: { STORYCANVAS_ALLOW_EVAL_PAGE: '1', STORYCANVAS_ALLOW_EVAL_NODE: '1' },
+      env: { STORYCANVAS_ALLOW_EVAL_PAGE: '1', STORYCANVAS_ALLOW_EVAL_NODE: '1', STORYCANVAS_EVAL_PAGE_MODE: 'dom' },
     });
     await gotoReady(page, `${server.url}?mode=gpu&lod=0`, { settle: 1000 });
     await connect(server.base);
@@ -189,10 +189,9 @@ export async function run(ego, _args, opts = {}) {
     await expectErrorCode(writeTool, ERROR_CODES.DISABLED, { label: 'write_file (write off)' });
     checks.writeToolOff = true;
 
-    await fs.mkdir('/Users/hypersthene/lab/GPUStory-verify', { recursive: true });
-    await page.screenshot({ path: '/Users/hypersthene/lab/GPUStory-verify/eval-dom.png' });
+    await fs.mkdir(OUT, { recursive: true });
+    await page.screenshot({ path: `${OUT}eval-dom.png` });
 
-    // ---- worker モード + write 許可 + fetch allowlist ----
     await client.close();
     client = null;
     await server.stop();
@@ -245,7 +244,7 @@ export async function run(ego, _args, opts = {}) {
     checks.pageWorkerNetBlocked = !workerNet.isError && workerNet.json?.net === 'blocked';
 
     const netAllowed = await callW('eval_node', {
-      code: `const r = await fetch(${JSON.stringify(`${workerOrigin}/capabilities`)}); return { status: r.status, ok: r.ok };`,
+      code: `const r = await fetch(${JSON.stringify(`${workerOrigin}/`)}); return { status: r.status, ok: r.ok };`,
       allow: ['net'],
     });
     checks.nodeNetAllowed = !netAllowed.isError && netAllowed.json?.status === 200 && netAllowed.json?.ok === true;
@@ -267,7 +266,7 @@ export async function run(ego, _args, opts = {}) {
     await expectErrorCode(writeDenied, ERROR_CODES.FORBIDDEN_PATH, { label: 'eval_node write denied path' });
     checks.nodeWriteDenied = true;
 
-    await page.screenshot({ path: '/Users/hypersthene/lab/GPUStory-verify/eval-worker.png' });
+    await page.screenshot({ path: `${OUT}eval-worker.png` });
     console.log('EVAL', JSON.stringify({ checks, workerProbeMs: probeMs, workerTimeout: textOf(workerTimeout) }, null, 2));
     return { ok: Object.values(checks).every(Boolean) };
   } finally {

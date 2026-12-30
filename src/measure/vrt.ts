@@ -18,10 +18,13 @@ export interface VrtResult {
   mode: string;
   count: number;
   totalMs: number;
+  pairMs: number;
   baselineMs: number;
+  mutateMs: number;
   settleMs: number;
   afterMs: number;
   diffMs: number;
+  sampleMs: number;
   changedCount: number;
   changed: { key: string; changed: number; total: number; bounds: ImageDiff['bounds'] }[];
   samples: VrtSample[];
@@ -76,12 +79,15 @@ export async function runVrt(
     .filter((p): p is { inst: StoryInstance; el: HTMLElement } => !!p.el);
 
   const tb = performance.now();
+  const pairMs = tb - t0;
   const before = await snapshotAll(canvas, pairs.map((p) => p.el));
   const baselineMs = performance.now() - tb;
 
+  const tm = performance.now();
   mutate();
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
   canvas.invalidate();
+  const mutateMs = performance.now() - tm;
   const settleMs = await waitSettle(canvas, 4000);
 
   const ta = performance.now();
@@ -100,6 +106,7 @@ export async function runVrt(
 
   // サンプル PNG は 1 件ずつ 3 枚ずつ直列化すると 12 件で 2〜3 秒かかる。
   // 12 件ぶんをまとめて並列化し、合成時間を待ち時間から外す。
+  const ts = performance.now();
   const chosen: { inst: StoryInstance; index: number }[] = [];
   for (let i = 0; i < pairs.length && chosen.length < 12; i++) {
     if (diffs[i].changed === 0) continue;
@@ -123,16 +130,20 @@ export async function runVrt(
       };
     }),
   );
+  const sampleMs = performance.now() - ts;
   restore();
 
   const result: VrtResult = {
     mode: canvas.getStats().mode,
     count: pairs.length,
     totalMs: Math.round(performance.now() - t0),
+    pairMs: Math.round(pairMs),
     baselineMs: Math.round(baselineMs),
+    mutateMs: Math.round(mutateMs),
     settleMs,
     afterMs: Math.round(afterMs),
     diffMs: Math.round(diffMs),
+    sampleMs: Math.round(sampleMs),
     changedCount: changed.length,
     changed,
     samples,

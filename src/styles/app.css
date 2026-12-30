@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@source "../";
 
 @custom-variant dark (&:is(.dark *));
 
@@ -468,6 +469,30 @@ body {
 
 .sc-menu[open] > .sc-menu-summary {
   background: light-dark(#e4e4e7, #27272a);
+}
+
+/* gpucanvas はカメラ更新ごとに world の --gpucanvas-zoom を書き換える。
+   継承させると数千の子孫すべてのスタイル再計算が走るため、非継承として登録する。 */
+@property --gpucanvas-zoom {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 1;
+}
+
+/* LOD の屈折オフは JS のレンズ計算を止めるが、CSS の backdrop-filter は
+   残る。縮小・画面外のセルは glisse の reduced-transparency と同じく
+   不透明な調色面に落とし、ブラウザの合成コストを抑える。 */
+[data-glisse-refraction="off"] .lg-glass {
+  background-color: Canvas;
+  background-image: linear-gradient(var(--lg-glass), var(--lg-glass));
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+[data-glisse-refraction="off"] .lg-switch-thumb,
+[data-glisse-refraction="off"] .lg-slider-thumb {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 
 .sc-frame-backdrop {

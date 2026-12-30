@@ -50,7 +50,11 @@ export async function runA11yForStory(
   }
   setA11yStatus(key, 'running');
   try {
-    const results = await runAxeOn(visibleRoots, { ...parameters?.config, ...options });
+    const results = await runAxeOn(visibleRoots, {
+      runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'] },
+      ...parameters?.config,
+      ...options,
+    });
     const report = toReport(key, results);
     setA11yReport(key, report);
     return report;

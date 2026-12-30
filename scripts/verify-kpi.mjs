@@ -3,12 +3,16 @@
 // VRT 100 x3 / DOM 300 x3 / stress 1000・3000 / HMR / mixed 1000 / idle /
 // idle CPU / filmstrip / baseline HTTP を計測する。
 import fs from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { verifyFetch } from './lib/verify-server.mjs';
 import { appendFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
   BASE,
   OUT,
   openSpace,
+  freshPage,
   finish,
   gotoReady,
   sleep,
@@ -17,6 +21,9 @@ import {
   cellElementPoint,
   hostInfo,
   hostLoad,
+  installDiagnostics,
+  createDiagnostics,
+  collectDiagnostics,
 } from './lib/ego-driver.mjs';
 
 const DIR = OUT;
@@ -25,21 +32,31 @@ export async function run(ego, args = []) {
   // 正式判定は warmup 1 + 5 標本。開発用に --quick（warmup 1 + 3 標本）を許す。
   const quick = Array.isArray(args) && args.includes('--quick');
   const VRT_SAMPLES = quick ? 3 : 5;
+  const series = args.find((arg) => arg.startsWith('--series='))?.slice('--series='.length) ?? 'both';
+  if (!['canvas', 'stress', 'both'].includes(series)) throw new Error('--series must be canvas, stress or both');
+  const runCanvas = series !== 'stress';
+  const runStress = series !== 'canvas';
   const PROG = `${OUT}kpi-progress.log`;
   const log = (...args) => {
     const s = args.join(' ');
     appendFileSync(PROG, `${new Date().toISOString().slice(11, 19)} ${s}\n`);
     process.stdout.write(`${s}\n`);
   };
+  await fs.mkdir(DIR, { recursive: true });
   writeFileSync(PROG, '');
   log('kpi start');
-  await fs.mkdir(DIR, { recursive: true });
   const { task, page } = await openSpace(ego);
+  const diagnostics = createDiagnostics();
   const results = {
     at: new Date().toISOString(),
+    series,
     env: null,
     viewport: null,
     host: hostInfo(),
+    revision: {
+      head: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
+      dirty: execFileSync('git', ['status', '--porcelain'], { encoding: 'utf8' }).trim().length > 0,
+    },
     vrtWarmup: null,
     vrt: [],
     dom: [],
@@ -49,64 +66,111 @@ export async function run(ego, args = []) {
   const storyPath = fileURLToPath(new URL('../src/stories/glisse/button.story.tsx', import.meta.url));
   let storyOriginal = null;
   try {
+    await installDiagnostics(page);
     results.viewport = await page.evaluate(() => ({ w: innerWidth, h: innerHeight, dpr: devicePixelRatio }));
     results.env = await page.evaluate(() => navigator.userAgent);
 
-    // VRT 100（warmup 1 + 計測 N）。全標本に負荷を残す。
-    const runVrtSample = async (label) => {
+    const workload = (p = page) => p.evaluate(() => ({
+      instances: window.__scLayout.instances.length,
+      glisse: window.__scLayout.instances.filter((instance) => instance.storyId.startsWith('glisse/')).length,
+      viewport: { w: innerWidth, h: innerHeight, dpr: devicePixelRatio },
+    }));
+
+    if (runCanvas) {
+    // 同一タブでフルカタログ GPU を繰り返しリロードすると renderer が応答停止する
+    // （Chrome HTML-in-Canvas/WebGPU。上流 gpucanvas は unmount で destroy 済み）。
+    // 各標本を新品タブで測り、全標本を同一のクリーンな GPU 状態に揃える。リロード
+    // ハング自体は未解決の信頼性問題として docs/limitations.md に別途記録する。
+    const runVrtSample = async (label, captureShot = false) => {
       const host = hostLoad();
-      await gotoReady(page, `${BASE}?mode=gpu&vrt=100&force=1`, { settle: 3000 });
-      await page.waitForFunction('window.storycanvasVrt', undefined, { timeout: 120000 });
-      const r = await page.evaluate(() => window.storycanvasVrt);
-      const sample = {
-        totalMs: r.totalMs,
-        baselineMs: r.baselineMs,
-        settleMs: r.settleMs,
-        afterMs: r.afterMs,
-        diffMs: r.diffMs,
-        changed: r.changedCount,
-        samples: r.samples?.length,
-        host,
-        environment: host.contended ? 'contended' : 'quiet',
+      const samplePage = await freshPage(task);
+      let destroyed = false;
+      // タブ close / ナビゲーションでは React の unmount cleanup が走らず、gpucanvas の
+      // GPU リソースが解放されない。標本間で明示的に destroy して累積による renderer
+      // ハングを防ぐ（計測は完了済みなのでタイミングには影響しない）。失敗時もベスト
+      // エフォートで解放するため finally でも呼ぶ（ハング時は 3s で打ち切り）。
+      const teardown = () => {
+        if (destroyed) return Promise.resolve();
+        destroyed = true;
+        return Promise.race([
+          samplePage.evaluate(() => { try { window.__scCanvas?.destroy?.(); } catch { /* noop */ } }).catch(() => {}),
+          sleep(3000),
+        ]);
       };
-      log('vrt', label, r.totalMs, `load ${host.load1}/${host.cores}`, sample.environment);
-      await sleep(4000);
-      return sample;
+      try {
+        await installDiagnostics(samplePage);
+        await gotoReady(samplePage, `${BASE}?mode=gpu&vrt=100&force=1`, { settle: 3000, navigationTimeout: 240000, mountTimeout: 240000 });
+        await samplePage.waitForFunction('window.storycanvasVrt', undefined, { timeout: 120000 });
+        const r = await samplePage.evaluate(() => window.storycanvasVrt);
+        const sample = {
+          ...(await workload(samplePage)),
+          totalMs: r.totalMs,
+          baselineMs: r.baselineMs,
+          settleMs: r.settleMs,
+          afterMs: r.afterMs,
+          diffMs: r.diffMs,
+          changed: r.changedCount,
+          captured: r.count,
+          samples: r.samples?.length,
+          host,
+          environment: host.contended ? 'contended' : 'quiet',
+        };
+        log('vrt', label, r.totalMs, `load ${host.load1}/${host.cores}`, sample.environment);
+        if (captureShot) await samplePage.screenshot({ path: `${DIR}kpi-vrt-panel.png` });
+        await collectDiagnostics(samplePage, diagnostics);
+        await teardown();
+        await sleep(4000);
+        return sample;
+      } finally {
+        await teardown();
+        await samplePage.close().catch(() => {});
+      }
     };
 
     results.vrtWarmup = await runVrtSample('warmup');
-    for (let i = 0; i < VRT_SAMPLES; i++) results.vrt.push(await runVrtSample(String(i + 1)));
-    await page.screenshot({ path: `${DIR}kpi-vrt-panel.png` });
+    for (let i = 0; i < VRT_SAMPLES; i++) results.vrt.push(await runVrtSample(String(i + 1), i === VRT_SAMPLES - 1));
 
-    // DOM 300（3 回）
     for (let i = 0; i < 3; i++) {
       await gotoReady(page, `${BASE}?mode=dom&n=300&bench=1`, { settle: 3000 });
       await page.waitForFunction('window.storycanvasBench', undefined, { timeout: 180000 });
       const r = await page.evaluate(() => window.storycanvasBench);
-      results.dom.push({ avgFps: r.avgFps, p95Ms: r.p95Ms, jank: r.jankPercent, mountMs: r.mountMs });
+      results.dom.push({ ...(await workload()), avgFps: r.avgFps, p95Ms: r.p95Ms, jank: r.jankPercent, mountMs: r.mountMs });
       log('dom', i + 1, r.avgFps, r.p95Ms);
       await sleep(4000);
     }
 
-    // stress 1000 / 3000
-    for (const n of [1000, 3000]) {
+    // 性能判定は VRT/DOM 標本のみで決まる。後段の機能チェックがハングしても中央値と
+    // 性能ゲートを失わないよう、DOM bench 直後に計算して記録する。
+    results.medians = {
+      vrtTotalMs: median(results.vrt.map((r) => r.totalMs)),
+      domAvgFps: median(results.dom.map((r) => r.avgFps)),
+    };
+    results.perfGates = {
+      vrt10s: results.medians.vrtTotalMs < 10000,
+      dom60fps: results.medians.domAvgFps >= 60,
+    };
+    log('medians', JSON.stringify(results.medians), 'perf', JSON.stringify(results.perfGates));
+
+    }
+
+    for (const n of runStress ? [1000, 3000] : []) {
       const rows = n === 1000 ? results.stress1000 : results.stress3000;
       for (let i = 0; i < 3; i++) {
         await gotoReady(page, `${BASE}?mode=gpu&n=${n}&tags=stress&bench=1`, { settle: 3000 });
         await page.waitForFunction('window.storycanvasBench', undefined, { timeout: 180000 });
         const r = await page.evaluate(() => window.storycanvasBench);
-        rows.push({ avgFps: r.avgFps, p95Ms: r.p95Ms, jank: r.jankPercent, mountMs: r.mountMs, settleMs: r.settleMs, nodes: r.nodes });
+        rows.push({ ...(await workload()), avgFps: r.avgFps, p95Ms: r.p95Ms, jank: r.jankPercent, mountMs: r.mountMs, settleMs: r.settleMs, nodes: r.nodes });
         log(`stress${n}`, i + 1, r.avgFps, r.p95Ms, r.jankPercent, r.mountMs, r.settleMs);
         await sleep(3000);
       }
       await page.screenshot({ path: `${DIR}kpi-${n}-stress.png` });
     }
 
-    // DOM VRT 20（旧 verify-kpi の項目）
+    if (runCanvas) {
     await gotoReady(page, `${BASE}?mode=dom&vrt=20`, { settle: 1000 });
     await page.waitForFunction('window.storycanvasVrt', undefined, { timeout: 120000 });
     const vrtDom = await page.evaluate(() => window.storycanvasVrt);
-    results.vrtDom20 = { totalMs: vrtDom.totalMs, changedCount: vrtDom.changedCount, mode: vrtDom.mode };
+    results.vrtDom20 = { ...(await workload()), captured: vrtDom.count, samples: vrtDom.samples?.length, totalMs: vrtDom.totalMs, changedCount: vrtDom.changedCount, mode: vrtDom.mode };
     log('vrtDom20', vrtDom.totalMs, vrtDom.mode);
 
     // filmstrip（実ポインタ入力で glisse のハンドラを動かす）
@@ -134,35 +198,32 @@ export async function run(ego, args = []) {
     await page.evaluate(() => window.__scFilmstrip.stop());
     await sleep(1500);
     const heapAfter = await page.evaluate(() => Math.round(performance.memory.usedJSHeapSize / 1048576));
-    results.filmstrip = { frames, heapBefore, heapDuring, heapAfter };
+    results.filmstrip = { ...(await workload()), frames, heapBefore, heapDuring, heapAfter };
     log('filmstrip', JSON.stringify(results.filmstrip));
 
-    // mixed 1000（glisse 192 + stress）
     results.mixed1000 = { responsive: false };
     try {
       await gotoReady(page, `${BASE}?mode=gpu&n=1000`, { mountTimeout: 90000, settle: 5000 });
       const s1 = await page.evaluate(() => window.__scCanvas.getStats());
       await sleep(3000);
       const s2 = await page.evaluate(() => window.__scCanvas.getStats());
-      results.mixed1000 = { responsive: true, nodes: s2.nodes, pending: s2.pending, framesDelta: s2.frames - s1.frames, lod: await page.evaluate(() => window.__scLod) };
+      results.mixed1000 = { ...(await workload()), responsive: true, nodes: s2.nodes, pending: s2.pending, framesDelta: s2.frames - s1.frames, lod: await page.evaluate(() => window.__scLod) };
     } catch (e) {
       results.mixed1000 = { responsive: false, error: String(e).slice(0, 160) };
     }
     log('mixed1000', JSON.stringify(results.mixed1000));
 
-    // idle（既定データセット 264 インスタンス）+ idle CPU 10s
     await gotoReady(page, `${BASE}?mode=gpu`, { settle: 4000 });
     results.idle = await page.evaluate(() => ({
       stats: window.__scCanvas.getStats(),
       heapMB: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : null,
     }));
-    results.idleCpu = { ...(await idleCpu(page, 10000)), lod: await page.evaluate(() => window.__scLod) };
+    results.idleCpu = { ...(await workload()), ...(await idleCpu(page, 10000)), lod: await page.evaluate(() => window.__scLod) };
     await page.screenshot({ path: `${DIR}phase2-idle-overview.png` });
     log('idle', JSON.stringify(results.idle.stats), 'cpu', results.idleCpu.pct);
 
-    // baseline HTTP roundtrip（サーバー永続化）
     const meta = {
-      id: 'verify-roundtrip__t1',
+      id: `verify-roundtrip-${randomUUID()}`,
       key: 'glisse/button/glass/light/375',
       storyId: 'glisse/button',
       variantId: 'glass',
@@ -177,23 +238,31 @@ export async function run(ego, args = []) {
     };
     const pngBase64 =
       'iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAAFUlEQVR42mP8z8BQz0AEYBxVSF+FAP5FDvcfRYWgAAAAAElFTkSuQmCC';
-    const post = await fetch(`${BASE}__storycanvas/baselines/`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ meta, pngBase64 }),
-    });
-    const list = await (await fetch(`${BASE}__storycanvas/baselines/`)).json();
-    const get = await fetch(`${BASE}__storycanvas/baselines/verify-roundtrip__t1`);
-    const del = await fetch(`${BASE}__storycanvas/baselines/verify-roundtrip__t1`, { method: 'DELETE' });
-    const list2 = await (await fetch(`${BASE}__storycanvas/baselines/`)).json();
-    results.baselineHttp = {
-      post: post.status,
-      listed: list.baselines.some((b) => b.id === meta.id),
-      get: get.status,
-      getType: get.headers.get('content-type'),
-      del: del.status,
-      removed: !list2.baselines.some((b) => b.id === meta.id),
-    };
+    const baselineUrl = `${BASE}__storycanvas/baselines/${meta.id}`;
+    try {
+      const post = await verifyFetch(`${BASE}__storycanvas/baselines/`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ meta, pngBase64 }),
+      });
+      const list = await (await verifyFetch(`${BASE}__storycanvas/baselines/`)).json();
+      const get = await verifyFetch(baselineUrl);
+      results.baselineHttp = {
+        id: meta.id,
+        post: post.status,
+        listed: list.baselines.some((b) => b.id === meta.id),
+        get: get.status,
+        getType: get.headers.get('content-type'),
+      };
+    } finally {
+      const del = await verifyFetch(baselineUrl, { method: 'DELETE' });
+      if (!del.ok) throw new Error(`baseline cleanup: ${del.status}`);
+      const list = await (await verifyFetch(`${BASE}__storycanvas/baselines/`)).json();
+      if (results.baselineHttp) {
+        results.baselineHttp.del = del.status;
+        results.baselineHttp.removed = !list.baselines.some((b) => b.id === meta.id);
+      }
+    }
     log('baselineHttp', JSON.stringify(results.baselineHttp));
 
     // HMR（最後に行う。失敗しても元ファイルへ戻す）
@@ -227,9 +296,11 @@ export async function run(ego, args = []) {
     }
     log('hmr', results.hmr.sameBoot, results.hmr.hmrMs, results.hmr.nodes);
 
+    }
+
     results.medians = {
-      vrtTotalMs: median(results.vrt.map((r) => r.totalMs)),
-      domAvgFps: median(results.dom.map((r) => r.avgFps)),
+      vrtTotalMs: runCanvas ? median(results.vrt.map((r) => r.totalMs)) : null,
+      domAvgFps: runCanvas ? median(results.dom.map((r) => r.avgFps)) : null,
     };
     results.hostEnd = hostLoad();
     const contendedSamples = results.vrt.filter((r) => r.environment === 'contended').length;
@@ -243,13 +314,13 @@ export async function run(ego, args = []) {
       thresholdRatio: 0.7,
     };
     // 性能ゲートは環境条件付き、機能ゲートは常に判定する。
-    const perfGates = {
+    const perfGates = runCanvas ? {
       vrt10s: results.medians.vrtTotalMs < 10000,
       dom60fps: results.medians.domAvgFps >= 60,
-    };
-    const functionalGates = {
-      filmstripFrames: frames >= 2,
-      filmstripHeapDelta: heapDuring - heapBefore < 20,
+    } : {};
+    const functionalGates = runCanvas ? {
+      filmstripFrames: results.filmstrip.frames >= 2,
+      filmstripHeapDelta: results.filmstrip.heapDuring - results.filmstrip.heapBefore < 20,
       baselineRoundtrip:
         results.baselineHttp.post === 200 &&
         results.baselineHttp.listed &&
@@ -257,12 +328,24 @@ export async function run(ego, args = []) {
         results.baselineHttp.del === 200 &&
         results.baselineHttp.removed,
       hmrSameBoot: results.hmr.sameBoot,
+    } : {};
+    if (runCanvas) functionalGates.canvasRecorded = results.vrt.length === VRT_SAMPLES &&
+      results.vrt.every((row) => Number.isFinite(row.totalMs) && row.totalMs > 0 && row.captured === 100 && row.glisse > 0) &&
+      results.dom.length === 3 && results.dom.every((row) => Number.isFinite(row.avgFps) && row.avgFps > 0 && row.instances === 300 && row.glisse > 0);
+    if (runStress) functionalGates.stressRecorded = [results.stress1000, results.stress3000].every((rows, index) =>
+      rows.length === 3 && rows.every((row) => Number.isFinite(row.avgFps) && row.avgFps > 0 && row.instances === [1000, 3000][index] && row.glisse === 0),
+    );
+    results.diagnostics = await collectDiagnostics(page, diagnostics);
+    functionalGates.noErrors = diagnostics.errors.length === 0 && diagnostics.badResponses.length === 0;
+    results.ranges = {
+      vrtTotalMs: runCanvas ? [Math.min(...results.vrt.map((row) => row.totalMs)), Math.max(...results.vrt.map((row) => row.totalMs))] : null,
+      domAvgFps: runCanvas ? [Math.min(...results.dom.map((row) => row.avgFps)), Math.max(...results.dom.map((row) => row.avgFps))] : null,
     };
     results.gates = { ...perfGates, ...functionalGates };
     const functionalOk = Object.values(functionalGates).every(Boolean);
     const perfOk = Object.values(perfGates).every(Boolean);
     // 負荷時は性能の合否を断定しない（合格にも失敗にもしない）。機能の失敗は常に fail。
-    results.status = !functionalOk ? 'fail' : contended ? 'inconclusive' : perfOk ? 'pass' : 'fail';
+    results.status = !functionalOk ? 'fail' : contended ? 'inconclusive' : !runCanvas ? 'measured' : perfOk ? 'pass' : 'fail';
     results.note =
       results.status === 'inconclusive'
         ? `ホスト負荷が高い（load ${results.host.load1}/${results.host.cores}、contended 標本 ${contendedSamples}/${results.vrt.length}）。性能ゲートは判定不能。静かな環境で再実行する。`
@@ -272,11 +355,29 @@ export async function run(ego, args = []) {
     log('GATES', JSON.stringify(results.gates));
     log('STATUS', results.status, results.note);
     await fs.writeFile(`${DIR}kpi-verify.json`, JSON.stringify(results, null, 2));
-    return { ok: results.status === 'pass', status: results.status };
-  } finally {
-    if (storyOriginal !== null) {
-      await fs.writeFile(storyPath, storyOriginal).catch(() => {});
+    return { ok: results.status === 'pass' || results.status === 'measured', status: results.status };
+  } catch (error) {
+    results.status = 'fail';
+    results.error = String(error);
+    // 診断収集が失敗しても元のエラーを隠さないよう、失敗 JSON は必ず書く。
+    try {
+      results.diagnostics = await collectDiagnostics(page, diagnostics);
+    } catch {
+      results.diagnosticsError = 'diagnostics collection failed';
     }
-    await finish(task);
+    await fs.writeFile(`${DIR}kpi-verify.json`, JSON.stringify(results, null, 2));
+    try {
+      await page.screenshot({ path: `${DIR}kpi-failure.png` });
+    } catch (captureError) {
+      results.captureError = String(captureError);
+      await fs.writeFile(`${DIR}kpi-verify.json`, JSON.stringify(results, null, 2));
+    }
+    throw error;
+  } finally {
+    try {
+      if (storyOriginal !== null) await fs.writeFile(storyPath, storyOriginal);
+    } finally {
+      await finish(task);
+    }
   }
 }

@@ -3,9 +3,11 @@
 // scripts/run-ego.mjs から `ego-browser nodejs` 経由で実行する。
 import fs from 'node:fs/promises';
 import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-export const BASE = 'http://localhost:5174/';
-export const OUT = '/Users/hypersthene/lab/GPUStory-verify/';
+export const BASE = `${(process.env.STORYCANVAS_URL ?? 'http://localhost:5174').replace(/\/$/, '')}/`;
+export const OUT = `${(process.env.STORYCANVAS_VERIFY_OUT ?? path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../GPUStory-verify')).replace(/\/$/, '')}/`;
 
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 export const median = (xs) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)];
@@ -45,43 +47,54 @@ export function hostInfo() {
 export async function openSpace(ego, name = 'storycanvas verify') {
   const spaces = await ego.listTaskSpaces();
   const entry = spaces.find((s) => s.name === name);
-  let task = null;
-  if (!entry) task = await ego.taskSpace(name);
-  // 中断した実行の残骸 (agent 所有だが id がもう存在しない) は復旧できないため作り直す。
-  else if (entry.ownership === 'agent') task = await ego.taskSpace(entry.id).catch(() => null);
-  // ユーザー所有の同名スペースは奪わず、別名で作る。
-  if (!task) task = await ego.taskSpace(`${name} ${new Date().toISOString().slice(11, 19)}`);
-  const pages = await task.pages();
-  const page = pages[0] ?? (await task.adopt((await task.tabs())[0].page));
-  // 背景タブ扱いだと dev-server との mark 同期などが遅れるため前面化する。
-  await page.cdp('Page.bringToFront').catch(() => {});
-  // 旧 Chrome 検証と同じ 1600x900 / DPR1 に揃える（ego 既定は 1512x759 / DPR2）。
-  await page
-    .cdp('Emulation.setDeviceMetricsOverride', { width: 1600, height: 900, deviceScaleFactor: 1, mobile: false })
-    .catch(() => {});
+  if (entry && entry.ownership !== 'agent') throw new Error(`Browser task is not agent-owned: ${name}`);
+  const task = entry ? await ego.useTaskSpace(name) : await ego.createTaskSpace(name);
+  const page = await preparePage(task.page('p1'));
   return { task, page };
 }
 
+/** 前面化 + 1600x900 / DPR1（旧 Chrome 検証と同じ。ego 既定は 1512x759 / DPR2）。 */
+export async function preparePage(page) {
+  // 背景タブ扱いだと dev-server との mark 同期などが遅れるため前面化する。
+  await page.cdp('Page.bringToFront').catch(() => {});
+  await page
+    .cdp('Emulation.setDeviceMetricsOverride', { width: 1600, height: 900, deviceScaleFactor: 1, mobile: false })
+    .catch(() => {});
+  return page;
+}
+
+/**
+ * 新品のタブを開いて同じ画面条件に揃える。同一タブでフルカタログ GPU を繰り返し
+ * リロードすると renderer が応答停止するため、標本ごとにクリーンな GPU 状態で測る
+ * 用途で使う（ハング自体は別途 limitations に記録する）。使い終わったら close する。
+ */
+export async function freshPage(task) {
+  return preparePage(await task.newPage());
+}
+
+export const pendingFinishes = [];
+
 export async function finish(task, keep = []) {
-  await task.finish({ keep });
+  pendingFinishes.push({ name: task.name, keep });
 }
 
 /** console error / JS 例外 / HTTP 4xx を CDP イベントから集める準備。 */
 export async function installDiagnostics(page) {
-  await page.cdp('Runtime.enable');
-  await page.cdp('Network.enable');
   // egoAutomated は console イベントを隠すため、検証中だけ切る。
   try {
     await page.cdp('egoAutomated.disable');
   } catch {
     // 既に無効なら無視する。
   }
+  await page.cdp('Runtime.enable');
+  await page.cdp('Network.enable');
 }
 
 export function createDiagnostics() {
-  const diag = { errors: [], badResponses: [], extensionErrors: [] };
+  const diag = { errors: [], warnings: [], badResponses: [], failedRequests: [], extensionErrors: [] };
   // 複数回 collect しても world の対応を失わないように diag に保持する（JSON には出さない）。
   Object.defineProperty(diag, '_worlds', { value: new Map(), enumerable: false });
+  Object.defineProperty(diag, '_requests', { value: new Map(), enumerable: false });
   return diag;
 }
 
@@ -109,19 +122,30 @@ export async function collectDiagnostics(page, diag) {
   }
   const fromPageWorld = (contextId) => contextId == null || worlds.get(contextId) !== false;
   for (const e of events) {
-    if (e.method === 'Runtime.consoleAPICalled' && e.params.type === 'error') {
+    if (e.method === 'Runtime.consoleAPICalled' && ['error', 'warning'].includes(e.params.type)) {
       const text = (e.params.args ?? [])
         .map((a) => a.value ?? a.description ?? '')
         .filter(Boolean)
         .join(' ');
       if (!text) continue;
-      if (fromPageWorld(e.params.executionContextId)) diag.errors.push(text);
-      else diag.extensionErrors.push(text);
+      if (fromPageWorld(e.params.executionContextId)) {
+        (e.params.type === 'warning' ? diag.warnings : diag.errors).push(text);
+      } else diag.extensionErrors.push(text);
     } else if (e.method === 'Runtime.exceptionThrown') {
       const d = e.params.exceptionDetails ?? {};
       const text = d.exception?.description ?? d.text ?? 'exception';
       if (fromPageWorld(d.executionContextId)) diag.errors.push(text);
       else diag.extensionErrors.push(text);
+    } else if (e.method === 'Network.requestWillBeSent') {
+      diag._requests.set(e.params.requestId, e.params.request.url);
+    } else if (e.method === 'Network.loadingFailed') {
+      const failure = { requestId: e.params.requestId, url: diag._requests.get(e.params.requestId),
+        error: e.params.errorText, canceled: e.params.canceled === true };
+      diag.failedRequests.push(failure);
+      if (!failure.canceled) diag.badResponses.push(`${failure.error} ${failure.url ?? failure.requestId}`);
+      diag._requests.delete(e.params.requestId);
+    } else if (e.method === 'Network.loadingFinished') {
+      diag._requests.delete(e.params.requestId);
     } else if (e.method === 'Network.responseReceived') {
       const status = e.params.response.status;
       if (status >= 400) diag.badResponses.push(`${status} ${e.params.response.url}`);
@@ -130,8 +154,8 @@ export async function collectDiagnostics(page, diag) {
   return diag;
 }
 
-export async function gotoReady(page, url, { settle = 2000, mountTimeout = 120000 } = {}) {
-  await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 });
+export async function gotoReady(page, url, { settle = 2000, mountTimeout = 120000, navigationTimeout = 60000 } = {}) {
+  await page.goto(url, { waitUntil: 'domcontentloaded', timeout: navigationTimeout });
   await page.waitForFunction('typeof window.__scMountMs === "number"', undefined, { timeout: mountTimeout });
   await page.waitForFunction('window.__scCanvas && window.__scCanvas.getStats().pending === 0', undefined, {
     timeout: 60000,

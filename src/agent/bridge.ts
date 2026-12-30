@@ -8,6 +8,7 @@ import type { PluginContext } from '../plugins/types';
 import type { AgentRequest, AgentResult, AgentViewPayload, MarkRecord } from '../../vite/agent';
 import type { MarkInput } from '../plugins/types';
 import { hasDevServer } from '../devServer';
+import { agentFetch } from './http';
 
 export interface AgentBridgeOptions {
   canvas: GpuCanvas;
@@ -258,7 +259,7 @@ export function startAgentBridge(opts: AgentBridgeOptions): AgentBridge {
       const payload = buildPayload();
       lastPayload = payload;
       lastAt = payload.updatedAt;
-      if (!offline) void fetch(`${base}${BASE}/view`, json(payload)).catch(() => {});
+      if (!offline) void agentFetch(`${base}${BASE}/view`, json(payload)).catch(() => {});
     } catch {
       // describe は canvas 未 ready で throw しうる。次の publish で再試行。
     }
@@ -304,7 +305,7 @@ export function startAgentBridge(opts: AgentBridgeOptions): AgentBridge {
     const el = target instanceof Element ? target : null;
     let mark: { remove(): void } | null = null;
     if (record.kind === 'pin') {
-      mark = marks.pin(target, { text: record.text, label: record.text });
+      mark = marks.pin(target, { text: record.text });
     } else if (record.kind === 'note') {
       mark = el ? marks.note(el, record.text ?? '') : marks.pin(target, { text: record.text });
     } else if (record.kind === 'connect') {
@@ -371,14 +372,14 @@ export function startAgentBridge(opts: AgentBridgeOptions): AgentBridge {
       createdAt: new Date().toISOString(),
       resolved: false,
     };
-    const r = await fetch(`${base}${BASE}/marks`, json({ mark: record }));
+    const r = await agentFetch(`${base}${BASE}/marks`, json({ mark: record }));
     if (!r.ok) return null;
     applyRecord(record);
     return record;
   };
 
   const removeMark = async (id: string): Promise<boolean> => {
-    const r = await fetch(`${base}${BASE}/marks/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    const r = await agentFetch(`${base}${BASE}/marks/${encodeURIComponent(id)}`, { method: 'DELETE' });
     if (!r.ok) return false;
     undraw(id);
     records.delete(id);
@@ -389,7 +390,7 @@ export function startAgentBridge(opts: AgentBridgeOptions): AgentBridge {
   const setResolved = async (id: string, resolved: boolean): Promise<boolean> => {
     const record = records.get(id);
     if (!record) return false;
-    const r = await fetch(`${base}${BASE}/marks/${encodeURIComponent(id)}`, json({ resolved }, 'PATCH'));
+    const r = await agentFetch(`${base}${BASE}/marks/${encodeURIComponent(id)}`, json({ resolved }, 'PATCH'));
     if (!r.ok) return false;
     applyRecord({ ...record, resolved });
     return true;
@@ -429,7 +430,7 @@ export function startAgentBridge(opts: AgentBridgeOptions): AgentBridge {
       generate: hook.generate,
       async staticSnapshot(storyId) {
         try {
-          const res = await fetch(`${base}${BASE}/export/snapshot/${encodeURIComponent(storyId)}/model`);
+          const res = await agentFetch(`${base}${BASE}/export/snapshot/${encodeURIComponent(storyId)}/model`);
           if (res.status !== 200) return null;
           const body = (await res.json()) as { model?: ReturnType<ExportHook['build']>; provenance?: string } | null;
           if (!body?.model) return null;
@@ -473,7 +474,7 @@ export function startAgentBridge(opts: AgentBridgeOptions): AgentBridge {
           variants: model.variants.map((variant, index) => ({ variantIndex: index, variant })),
         };
         try {
-          const res = await fetch(`${base}${BASE}/export/snapshot`, json(body));
+          const res = await agentFetch(`${base}${BASE}/export/snapshot`, json(body));
           const payload = (await res.json().catch(() => null)) as
             | { ok?: boolean; saved?: number; capturedAt?: string; fingerprint?: string; error?: string }
             | null;
@@ -500,7 +501,7 @@ export function startAgentBridge(opts: AgentBridgeOptions): AgentBridge {
     async run(code, timeoutMs) {
       const started = performance.now();
       const mode: 'dom' | 'worker' =
-        (globalThis as { __STORYCANVAS_EVAL_PAGE_MODE__?: unknown }).__STORYCANVAS_EVAL_PAGE_MODE__ === 'worker' ? 'worker' : 'dom';
+        (globalThis as { __STORYCANVAS_EVAL_PAGE_MODE__?: unknown }).__STORYCANVAS_EVAL_PAGE_MODE__ === 'dom' ? 'dom' : 'worker';
       // sandbox iframe（allow-scripts のみ）で実行する。opaque origin なので親の DOM /
       // localStorage には触れず、CSP で network も塞ぐ。タイムアウト時は iframe を破棄する。
       // worker モードでは iframe 内の Blob Worker ごと破棄され、メインスレッドは塞がらない。
@@ -571,7 +572,7 @@ export function startAgentBridge(opts: AgentBridgeOptions): AgentBridge {
   const publishPageCapabilities = async (): Promise<boolean> => {
     if (stopped || offline) return false;
     try {
-      const r = await fetch(`${base}${BASE}/page-capabilities`, json(pageCapabilities()));
+      const r = await agentFetch(`${base}${BASE}/page-capabilities`, json(pageCapabilities()));
       if (!r.ok) goOffline();
       return r.ok;
     } catch {
@@ -582,14 +583,9 @@ export function startAgentBridge(opts: AgentBridgeOptions): AgentBridge {
 
   const unpublishPageCapabilities = () => {
     if (offline) return;
-    // sendBeacon は POST のみ。専用の offline 経路で clientId を照合して消す。
     const offlineUrl = `${base}${BASE}/page-capabilities/offline?clientId=${encodeURIComponent(clientId)}`;
     try {
-      if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
-        navigator.sendBeacon(offlineUrl);
-        return;
-      }
-      void fetch(offlineUrl, { method: 'POST', keepalive: true }).catch(() => {});
+      void agentFetch(offlineUrl, { method: 'POST', keepalive: true }).catch(() => {});
     } catch {
       // 離脱時は失敗しても TTL で回収される。
     }
@@ -628,7 +624,7 @@ export function startAgentBridge(opts: AgentBridgeOptions): AgentBridge {
     sync();
     if (document.hidden) return;
     try {
-      const r = await fetch(`${base}${BASE}/requests`);
+      const r = await agentFetch(`${base}${BASE}/requests`);
       if (!r.ok) {
         goOffline();
         return;
@@ -636,7 +632,7 @@ export function startAgentBridge(opts: AgentBridgeOptions): AgentBridge {
       const body = (await r.json()) as { requests: AgentRequest[] };
       for (const req of body.requests ?? []) {
         const result = await exec(req);
-        await fetch(`${base}${BASE}/results/${req.id}`, json(result)).catch(() => {});
+        await agentFetch(`${base}${BASE}/results/${req.id}`, json(result)).catch(() => {});
       }
     } catch {
       // dev サーバー不在（本番ビルド）では静かに止まる
@@ -657,7 +653,7 @@ export function startAgentBridge(opts: AgentBridgeOptions): AgentBridge {
     heartbeat = window.setInterval(() => void publishPageCapabilities(), 3000);
     window.addEventListener('pagehide', unpublishPageCapabilities);
     try {
-      const r = await fetch(`${base}${BASE}/marks`);
+      const r = await agentFetch(`${base}${BASE}/marks`);
       if (r.ok) {
         const body = (await r.json()) as { marks: MarkRecord[] };
         for (const record of body.marks ?? []) applyRecord(record);
@@ -665,9 +661,7 @@ export function startAgentBridge(opts: AgentBridgeOptions): AgentBridge {
         goOffline();
         return;
       }
-    } catch {
-      // 同上
-    }
+    } catch {}
     publishSoon();
   };
 

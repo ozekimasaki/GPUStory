@@ -1,9 +1,6 @@
 import { mergePreviewAnnotations, normalizePreview, type PreviewAnnotations } from './previewAnnotations.ts';
 
-const modules = import.meta.glob('../../.storybook/preview.{ts,tsx,js,jsx,mjs}', { eager: true }) as Record<
-  string,
-  { default?: unknown }
->;
+import { previewFiles as modules } from 'virtual:sc-preview-files';
 
 function collect(): PreviewAnnotations {
   let out: PreviewAnnotations = {};

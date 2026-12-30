@@ -21,7 +21,7 @@ function FrameCanvas({ frame, width, height }: { frame: FilmstripFrame; width: n
     cv.height = frame.image.height;
     cv.getContext('2d')!.putImageData(frame.image, 0, 0);
   }, [frame]);
-  return <canvas ref={ref} style={{ width, height, objectFit: 'contain' }} className="rounded border" />;
+  return <canvas ref={ref} style={{ width, maxWidth: '100%', aspectRatio: `${width} / ${height}`, objectFit: 'contain' }} className="rounded border" />;
 }
 
 export function FilmstripPanel({ state, canStart, onStart, onStop, onClear, onClose }: FilmstripPanelProps) {
@@ -40,13 +40,13 @@ export function FilmstripPanel({ state, canStart, onStart, onStop, onClear, onCl
   return (
     <section
       aria-label="フィルムストリップ"
-      className="fixed bottom-10 left-3 z-20 w-[420px] rounded-lg border p-3 text-xs shadow-lg"
+      className="fixed bottom-10 left-3 z-20 w-[420px] max-w-[calc(100dvw-1.5rem)] rounded-lg border p-3 text-xs shadow-lg"
       style={{ background: 'light-dark(#ffffff, #16161a)', borderColor: 'light-dark(#e4e4e7, #2c2c31)' }}
     >
-      <div className="mb-2 flex items-center gap-2">
+      <div className="mb-2 flex flex-wrap items-center gap-2">
         <h2 className="text-xs font-semibold">Filmstrip</h2>
-        <span className="font-mono text-[10px] text-[light-dark(#71717a,#a1a1aa)]">{state.key ?? '未選択'}</span>
-        <div className="ml-auto flex gap-1">
+        <span className="min-w-0 break-all font-mono text-[10px] text-[light-dark(#71717a,#a1a1aa)]">{state.key ?? '未選択'}</span>
+        <div className="ml-auto flex shrink-0 gap-1">
           {state.recording ? (
             <button type="button" onClick={onStop} className="sc-ctl" style={{ borderColor: 'light-dark(#e4e4e7,#2c2c31)' }}>
               <Square size={11} aria-hidden /> 停止

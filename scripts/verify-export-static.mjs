@@ -5,7 +5,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { startVite } from './lib/verify-server.mjs';
+import { startVite, verifyFetch } from './lib/verify-server.mjs';
 import { createServerCaps, createToolEnv } from '../mcp/runtime.mjs';
 
 const PORT = 5202;
@@ -59,7 +59,7 @@ async function main() {
       port: PORT,
       env: { STORYCANVAS_ALLOW_WRITE: '1', STORYCANVAS_ALLOW_SCAFFOLD: '1', STORYCANVAS_ALLOW_CODE_GEN: '1' },
     });
-    const created = await fetch(`${server.base}/__storycanvas/agent/scaffold/story`, {
+    const created = await verifyFetch(`${server.base}/__storycanvas/agent/scaffold/story`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ spec, mode: 'json', overwrite: true, reload: false }),
@@ -111,7 +111,7 @@ async function main() {
 
     // 素材はあるが一度も描画していない TSX は、JSON へ落とせないことを明示する。
     const tsxSpec = { ...spec, id: TSX_ID, title: 'Static TSX card' };
-    const tsxCreated = await fetch(`${server.base}/__storycanvas/agent/scaffold/story`, {
+    const tsxCreated = await verifyFetch(`${server.base}/__storycanvas/agent/scaffold/story`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ spec: tsxSpec, mode: 'tsx', overwrite: true, reload: false }),

@@ -2,6 +2,7 @@ import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, useS
 import { CanvasNode, CanvasStage } from './canvas/CanvasStage';
 import { EditorBridge, type EditorApi } from './canvas/EditorBridge';
 import { createLodGate } from './canvas/lod';
+import { syncSelectionRingZoom } from './canvas/selectionRing';
 import type { PlaceholderEntry } from './canvas/lod';
 import { fitBounds } from './canvas/camera';
 import { diffImages, supportsGpuCanvas } from './canvas/adapter';
@@ -505,6 +506,13 @@ export function App() {
   }, [expanded]);
 
   const canvasRef = useRef<CanvasInstance | null>(null);
+  const selectionRingCleanupRef = useRef<(() => void) | null>(null);
+  useEffect(() => () => selectionRingCleanupRef.current?.(), []);
+  useEffect(() => {
+    if (!isDocsFocus) return;
+    selectionRingCleanupRef.current?.();
+    selectionRingCleanupRef.current = null;
+  }, [isDocsFocus]);
   const cameraRef = useRef<Camera | undefined>(undefined);
   const searchRef = useRef<HTMLInputElement | null>(null);
   const editorApiRef = useRef<EditorApi | null>(null);
@@ -519,6 +527,7 @@ export function App() {
   const [zoom, setZoom] = useState(readZoom);
   const [fullscreen, setFullscreen] = useState(() => !!document.fullscreenElement);
   const [mutation, setMutation] = useState(0);
+  const [mutationKeys, setMutationKeys] = useState<ReadonlySet<string> | null>(null);
   const [busy, setBusy] = useState(false);
   const [selection, setSelection] = useState<Layer[]>([]);
   const sessionRestoredRef = useRef(false);
@@ -904,6 +913,8 @@ export function App() {
     (canvas: CanvasInstance) => {
       canvasRef.current = canvas;
       (window as unknown as Record<string, unknown>).__scCanvas = canvas;
+      selectionRingCleanupRef.current?.();
+      selectionRingCleanupRef.current = syncSelectionRingZoom(canvas);
       lod.attach(canvas);
       setCanvasEpoch((e) => e + 1);
       if (!cameraRef.current && layout.bounds.width > 0) {
@@ -949,15 +960,27 @@ export function App() {
       const c = canvasRef.current;
       if (!c || busy) return;
       setBusy(true);
-      const result = await runVrt(
-        c,
-        layout.instances,
-        count,
-        () => setMutation((m) => m + 1),
-        () => setMutation(0),
-      );
-      setVrtResult(result);
-      setBusy(false);
+      const targetKeys = new Set(layout.instances.slice(0, count).map((inst) => inst.key));
+      try {
+        const result = await runVrt(
+          c,
+          layout.instances,
+          count,
+          () => {
+            setMutationKeys(targetKeys);
+            setMutation((m) => m + 1);
+          },
+          () => {
+            setMutationKeys(null);
+            setMutation(0);
+          },
+        );
+        setVrtResult(result);
+      } finally {
+        setMutationKeys(null);
+        setMutation(0);
+        setBusy(false);
+      }
     },
     [layout, busy],
   );
@@ -1450,6 +1473,12 @@ export function App() {
   ctxRef.current = ctx;
 
   useEffect(() => {
+    const onDrillKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || editOn || shortcutsOpen || drillPath.length === 0) return;
+      // エディタの選択更新で bubble listener が再束縛される前にドリルを戻す。
+      e.stopImmediatePropagation();
+      setDrillPath((prev) => prev.slice(0, -1));
+    };
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
       const inInput = t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || !!t?.isContentEditable;
@@ -1460,10 +1489,6 @@ export function App() {
         }
         // 編集モードではエディタがスコープ解除 → 選択解除の順に扱う。
         if (editOn) return;
-        if (drillPath.length > 0) {
-          setDrillPath((prev) => prev.slice(0, -1));
-          return;
-        }
         if (selection.length > 0) {
           editorApiRef.current?.clear();
           setSelection([]);
@@ -1503,8 +1528,12 @@ export function App() {
         setSnapOn((v) => !v);
       }
     };
+    window.addEventListener('keydown', onDrillKey, true);
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('keydown', onDrillKey, true);
+      window.removeEventListener('keydown', onKey);
+    };
   }, [fit, selection, drillPath, editOn, focus, shortcutsOpen, navigateStory, toggleAddonPanel]);
 
   const autoRef = useRef(false);
@@ -1662,7 +1691,7 @@ export function App() {
                 key={`${inst.key}:${remountEpoch}`}
                 inst={inst}
                 rect={nodeRects[inst.key] ?? inst.rect}
-                mutation={mutation}
+                mutation={mutationKeys && !mutationKeys.has(inst.key) ? 0 : mutation}
                 live={lodSnap.liveKeys.has(inst.key)}
                 placeholder={lodSnap.placeholders.get(inst.key) ?? null}
                 refractionOff={lodSnap.refractionOffKeys.has(inst.key)}
@@ -1729,11 +1758,14 @@ export function App() {
       </div>
       {!isDocsFocus && filtered.length === 0 && (
         <EmptyState
-          onClear={() => {
-            setQuery('');
-            setActiveTags([]);
-            setFocus(null);
-          }}
+          {...(registry.stories.length === 0 ? { reason: 'no-stories' } : {
+            reason: 'filter',
+            onClear: () => {
+              setQuery('');
+              setActiveTags([]);
+              setFocus(null);
+            },
+          })}
         />
       )}
       <StatusBar

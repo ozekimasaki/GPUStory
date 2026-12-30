@@ -6,9 +6,7 @@ export { listPlugins, registerPlugin, unregisterPlugin } from './registry';
 
 export const PLUGIN_API_VERSION = 1;
 
-// 外部プラグインは (1) src/plugins/external/*.plugin.tsx の自動収集、
-// (2) 実行時の window.StoryCanvas.registerPlugin() のどちらでも足せる。
-const external = import.meta.glob('./external/*.plugin.tsx', { eager: true }) as Record<string, Record<string, unknown>>;
+import { externalPlugins as external } from 'virtual:sc-plugin-files';
 
 for (const mod of Object.values(external)) {
   for (const value of Object.values(mod)) if (isPlugin(value)) registerPlugin(value);

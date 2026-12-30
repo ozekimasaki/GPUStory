@@ -5,6 +5,7 @@ import type { BaselineMeta } from '../../vite/baselines';
 import { envInfo } from './memory';
 import { publish } from './report';
 import { hasDevServer } from '../devServer';
+import { agentFetch } from '../agent/http';
 
 const API = '/__storycanvas/baselines';
 
@@ -37,7 +38,7 @@ async function urlOf(img: ImageData): Promise<string> {
 export async function listBaselines(): Promise<BaselineMeta[]> {
   // 静的ビルドには baseline API が無い（404 を出さない）。
   if (!hasDevServer()) return [];
-  const r = await fetch(`${API}/`);
+  const r = await agentFetch(`${API}/`);
   if (!r.ok) throw new Error(`list baselines: ${r.status}`);
   const j = (await r.json()) as { baselines: BaselineMeta[] };
   return j.baselines;
@@ -71,7 +72,7 @@ export async function saveBaseline(
     pxHeight: img.height,
     createdAt: new Date().toISOString(),
   };
-  const r = await fetch(`${API}/`, {
+  const r = await agentFetch(`${API}/`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ meta, pngBase64: btoa(bin) }),
@@ -81,12 +82,12 @@ export async function saveBaseline(
 }
 
 export async function deleteBaseline(id: string): Promise<void> {
-  const r = await fetch(`${API}/${id}`, { method: 'DELETE' });
+  const r = await agentFetch(`${API}/${id}`, { method: 'DELETE' });
   if (!r.ok) throw new Error(`delete baseline: ${r.status}`);
 }
 
 export async function loadBaselineImage(id: string): Promise<ImageData> {
-  const r = await fetch(`${API}/${id}`);
+  const r = await agentFetch(`${API}/${id}`);
   if (!r.ok) throw new Error(`load baseline: ${r.status}`);
   const bmp = await createImageBitmap(await r.blob());
   const cv = document.createElement('canvas');

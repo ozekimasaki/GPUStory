@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { Connect, Plugin, ViteDevServer } from 'vite';
 import { publicMainConfig, type NormalizedMainConfig } from '../src/storybook/config.ts';
 
@@ -28,7 +29,7 @@ function indexMiddleware(server: ViteDevServer, base: string): Connect.NextHandl
     const url = (req.url ?? '').split('?')[0];
     if (url !== `${base}index.json`) return next();
     void server
-      .ssrLoadModule('/src/stories/serverIndex.ts')
+      .ssrLoadModule(fileURLToPath(new URL('../src/stories/serverIndex.ts', import.meta.url)))
       .then((mod: Record<string, unknown>) => {
         const staticIndex = mod.staticIndex as () => unknown;
         res.statusCode = 200;
@@ -44,9 +45,8 @@ function indexMiddleware(server: ViteDevServer, base: string): Connect.NextHandl
   };
 }
 
-function staticMiddleware(config: NormalizedMainConfig): Connect.NextHandleFunction | null {
-  // Vite が既に配る publicDir は二重に扱わない。
-  const dirs = config.staticDirs.filter((dir) => path.resolve(dir) !== path.resolve(config.root, 'public'));
+function staticMiddleware(config: NormalizedMainConfig, publicDir: string): Connect.NextHandleFunction | null {
+  const dirs = config.staticDirs.filter((dir) => path.resolve(dir) !== path.resolve(publicDir));
   if (dirs.length === 0) return null;
   return (req, res, next) => {
     // staticDir の中身は base 直下に配られる（Storybook と同じ）。
@@ -76,24 +76,34 @@ function staticMiddleware(config: NormalizedMainConfig): Connect.NextHandleFunct
  */
 export function mainConfigPlugin(config: NormalizedMainConfig): Plugin {
   const publicConfig = publicMainConfig(config);
+  const preview = `/${path.relative(config.root, path.join(config.configDir, 'preview.{ts,tsx,js,jsx,mjs}')).split(path.sep).join('/')}`;
+  const runtimeFiles = new Map<string, { name: string; patterns: string[]; options: string }>([
+    ['virtual:sc-preview-files', { name: 'previewFiles', patterns: [preview], options: '{ eager: true }' }],
+    ['virtual:sc-json-files', { name: 'jsonStoryFiles', patterns: config.storyGlobsJson, options: '{ eager: true }' }],
+    ['virtual:sc-mdx-files', { name: 'mdxFiles', patterns: config.storyGlobsMdx, options: "{ eager: true, query: '?raw', import: 'default' }" }],
+    ['virtual:sc-plugin-files', { name: 'externalPlugins', patterns: ['/src/plugins/external/*.plugin.tsx'], options: '{ eager: true }' }],
+  ]);
   return {
     name: 'storycanvas-main-config',
     resolveId(id) {
       if (id === MAIN_CONFIG_ID) return RESOLVED_MAIN;
       if (id === STORY_FILES_ID) return RESOLVED_FILES;
+      if (runtimeFiles.has(id)) return `\0${id}`;
       return null;
     },
     load(id) {
       if (id === RESOLVED_MAIN) {
         return `export default ${JSON.stringify(publicConfig)};`;
       }
-      if (id === RESOLVED_FILES) {
+      const runtime = id.startsWith('\0') ? runtimeFiles.get(id.slice(1)) : undefined;
+      if (id === RESOLVED_FILES || runtime) {
         // virtual module は絶対 glob を渡し、key を root 相対へ揃える。
         const normalize = (constName: string, patterns: string[], options: string) => `
 const ${constName}_raw = import.meta.glob(${JSON.stringify(patterns)}, ${options});
 export const ${constName} = Object.fromEntries(
   Object.entries(${constName}_raw).map(([key, value]) => [key.replace(/^\\//, ''), value]),
 );`;
+        if (runtime) return normalize(runtime.name, runtime.patterns, runtime.options);
         return [
           normalize('nativeStoryFiles', config.storyGlobsNative, '{ eager: true }'),
           normalize('csfStoryFiles', config.storyGlobsCsf, '{ eager: true }'),
@@ -103,7 +113,7 @@ export const ${constName} = Object.fromEntries(
       return null;
     },
     configureServer(server) {
-      const statics = staticMiddleware(config);
+      const statics = staticMiddleware(config, server.config.publicDir);
       // 先に静的ファイル、次に index.json。どちらも Vite の SPA fallback より前。
       if (statics) server.middlewares.use(statics);
       server.middlewares.use(indexMiddleware(server, config.base));

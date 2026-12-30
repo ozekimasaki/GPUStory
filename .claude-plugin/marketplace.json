@@ -1,0 +1,7 @@
+{
+  "name": "storycanvas-marketplace",
+  "owner": { "name": "Masaki Ozeki" },
+  "plugins": [
+    { "name": "storycanvas", "source": "./claude-plugin" }
+  ]
+}

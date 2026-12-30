@@ -2,6 +2,13 @@
 // 既存の dev サーバーや .env.local の設定に左右されないようにする。
 import { spawn } from 'node:child_process';
 import path from 'node:path';
+import { serverFetch } from '../../mcp/runtime.mjs';
+import { fileURLToPath } from 'node:url';
+
+export function verifyFetch(input, init) {
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+  return serverFetch(new URL(input).origin, input, init, { repoDir: root });
+}
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -21,9 +28,7 @@ export async function startVite({ root, port, env = {}, node = process.execPath 
     try {
       const r = await fetch(url);
       if (r.ok) break;
-    } catch {
-      // 起動待ち
-    }
+    } catch {}
     if (Date.now() > deadline) {
       child.kill('SIGKILL');
       throw new Error(`vite が起動しませんでした (${port})\n${log.slice(-1200)}`);

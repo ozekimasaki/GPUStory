@@ -1,17 +1,19 @@
 #!/usr/bin/env node
+import { readFileSync } from 'node:fs';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { assertNodeVersion } from './node-version.mjs';
 
 assertNodeVersion();
-const { dispatch, mcpToolSpecs } = await import('../src/core/index.ts');
+const { dispatch, mcpToolSpecs } = await import('../runtime/core.mjs');
 const { createServerCaps, createToolEnv, resolveBase } = await import('./runtime.mjs');
 
 const caps = createServerCaps({ base: resolveBase(), repoDir: process.env.STORYCANVAS_REPO_DIR });
 const env = createToolEnv(caps);
 
-const server = new Server({ name: 'storycanvas', version: '0.5.0' }, { capabilities: { tools: {} } });
+const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+const server = new Server({ name: 'storycanvas', version }, { capabilities: { tools: {} } });
 
 server.setRequestHandler(ListToolsRequestSchema, async () => ({
   tools: mcpToolSpecs().map((t) => ({ name: t.name, description: t.description, inputSchema: t.parameters })),

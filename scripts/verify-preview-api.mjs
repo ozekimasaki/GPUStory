@@ -86,12 +86,14 @@ export async function run(ego) {
 
     // モバイル幅: 横スクロールが出ないこと、ショートカット一覧が収まること。
     await page.cdp('Emulation.setDeviceMetricsOverride', { width: 375, height: 740, deviceScaleFactor: 1, mobile: true });
-    await gotoReady(page, `${BASE}?mode=dom&nav=0&force=1`, { settle: 2000 });
+    await gotoReady(page, `${BASE}?mode=dom&nav=0&force=1`, { settle: 4000 });
     await collectDiagnostics(page, diag);
     // 一覧の先頭 story が input を autofocus するため、入力中のショートカット抑止
-    // （製品仕様）に当たる。実キー Escape で解除してから押す。
+    // （製品仕様）に当たる。Escape で解除し、Escape による再マウントの再 autofocus に
+    // 備えて '?' 直前でも blur する。ダイアログが開くことの判定は従来どおり厳格。
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => !(document.activeElement instanceof HTMLInputElement), undefined, { timeout: 5000 });
+    await page.evaluate(() => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); });
     await page.keyboard.press('?');
     await page.waitForFunction(() => !!document.querySelector('[data-testid="shortcuts-dialog"]'), undefined, { timeout: 5000 });
     const mobile = await page.evaluate(() => {

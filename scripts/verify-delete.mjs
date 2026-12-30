@@ -5,7 +5,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openSpace, finish, gotoReady } from './lib/ego-driver.mjs';
-import { startVite } from './lib/verify-server.mjs';
+import { startVite, verifyFetch } from './lib/verify-server.mjs';
 import { waitFor } from './lib/e2e-kit.mjs';
 import { createServerCaps, createToolEnv } from '../mcp/runtime.mjs';
 
@@ -59,7 +59,7 @@ export async function run(ego, _args, opts = {}) {
   });
   let task = null;
   try {
-    const created = await fetch(`${BASE}/__storycanvas/agent/scaffold/story`, {
+    const created = await verifyFetch(`${BASE}/__storycanvas/agent/scaffold/story`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ spec: SPEC, mode: 'json', overwrite: true, reload: false }),

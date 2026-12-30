@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openSpace, finish, gotoReady } from './lib/ego-driver.mjs';
-import { startVite } from './lib/verify-server.mjs';
+import { startVite, verifyFetch } from './lib/verify-server.mjs';
 import { waitFor } from './lib/e2e-kit.mjs';
 import { createServerCaps, createToolEnv } from '../mcp/runtime.mjs';
 
@@ -57,7 +57,7 @@ export async function run(ego, _args, opts = {}) {
 
     if (markId) {
       const saved = await waitFor(async () => {
-        const r = await fetch(`${BASE}/__storycanvas/agent/marks`);
+        const r = await verifyFetch(`${BASE}/__storycanvas/agent/marks`);
         if (!r.ok) return null;
         const body = await r.json();
         return body.marks?.find((m) => m.id === markId) ?? null;

@@ -14,8 +14,11 @@ import {
   snapshotKey,
   validateRecord,
 } from '../../src/export/snapshot.ts';
-import { saveSnapshots } from '../../vite/export-snapshots.ts';
+import { prepareUpload, purgeSnapshots, saveSnapshots, validSnapshots } from '../../vite/export-snapshots.ts';
+import { createHash } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 import { defaultWorkspaceState } from '../../vite/flags.ts';
+import { CAPTURE_PROPS } from '../../src/export/captureProps.ts';
 
 const env = {
   uaMajor: '140',
@@ -131,6 +134,42 @@ test('normalizeTree rejects depth and node overruns instead of truncating', () =
   assert.equal(ok?.nodes, 1);
 });
 
+test('consumer snapshots fingerprint runtime CSS and glisse separately from project CSS', async () => {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'sc-snapshot-consumer-')));
+  try {
+    await fs.mkdir(path.join(root, 'src/styles'), { recursive: true });
+    const source = 'export default {};';
+    const css = 'body { color: red; }';
+    await fs.writeFile(path.join(root, 'src/custom.story.tsx'), source);
+    await fs.writeFile(path.join(root, 'src/styles/app.css'), css);
+    await fs.writeFile(path.join(root, 'package.json'), JSON.stringify({ dependencies: { glisse: '99.0.0' } }));
+    const ws = { ...state(), root };
+    const item = record({ sourcePath: 'src/custom.story.tsx' });
+    const result = await prepareUpload(ws, {
+      schema: SNAPSHOT_SCHEMA, storyId: item.storyId, capturedAt: item.capturedAt,
+      sourcePath: item.sourcePath, environment: item.environment, story: item.story,
+      variants: [{ variantIndex: 0, variant: item.variant }],
+    });
+    assert.equal(result.ok, true);
+    const sha = value => createHash('sha256').update(value).digest('hex');
+    const runtime = fileURLToPath(new URL('../../', import.meta.url));
+    const runtimeCss = await fs.readFile(path.join(runtime, 'src/styles/app.css'));
+    const pkg = JSON.parse(await fs.readFile(path.join(runtime, 'package.json'), 'utf8'));
+    const expected = fingerprintOf({ schema: SNAPSHOT_SCHEMA, storyId: item.storyId,
+      sourceHash: sha(source), cssHash: sha(JSON.stringify([sha(runtimeCss), sha(css)])),
+      glisseVersion: pkg.dependencies.glisse, capturePropsHash: sha(JSON.stringify(CAPTURE_PROPS)),
+      environment: item.environment, axes: item.axes,
+    });
+    assert.equal(result.records[0].fingerprint, expected);
+    assert.equal((await saveSnapshots(ws, item.storyId, result.records)).ok, true);
+    assert.equal((await validSnapshots(ws, item.storyId)).records.length, 1);
+    await fs.writeFile(path.join(root, 'src/styles/app.css'), 'body { color: blue; }');
+    assert.equal((await validSnapshots(ws, item.storyId)).records.length, 0);
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
 test('saveSnapshots rejects oversized variants and keeps the existing snapshot', async () => {
   const ws = state();
   const small = record();
@@ -219,5 +258,29 @@ test('record JSON round-trips without losing the tree', async () => {
     assert.equal(restored.key, item.key);
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+test('snapshot saves and purges refuse symlinked private storage', async () => {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'sc-snapshot-root-')));
+  const outside = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'sc-snapshot-outside-')));
+  try {
+    await fs.mkdir(path.join(root, '.storycanvas'), { recursive: true });
+    const snapshots = path.join(root, '.storycanvas', 'export-snapshots');
+    await fs.symlink(outside, snapshots, 'dir');
+    const item = record();
+    const ws = { ...state(), root, flags: { ...state().flags, write: true } };
+    await assert.rejects(() => saveSnapshots(ws, item.storyId, [item]), /must not contain a symlink/);
+    assert.deepEqual(await fs.readdir(outside), []);
+
+    await fs.unlink(snapshots);
+    await fs.mkdir(path.join(snapshots, 'v1'), { recursive: true });
+    await fs.symlink(outside, path.join(snapshots, 'v1', item.storyId), 'dir');
+    await fs.writeFile(path.join(outside, 'keep.json'), '{}');
+    const purgeState = { ...state(), root, flags: { ...state().flags, write: true } };
+    await assert.rejects(() => purgeSnapshots(purgeState, item.storyId), /must not contain a symlink/);
+    assert.deepEqual(await fs.readdir(outside), ['keep.json']);
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+    await fs.rm(outside, { recursive: true, force: true });
   }
 });

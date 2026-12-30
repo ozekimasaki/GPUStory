@@ -5,8 +5,8 @@ import fs from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { openSpace, finish, gotoReady } from './lib/ego-driver.mjs';
-import { startVite } from './lib/verify-server.mjs';
+import { OUT, openSpace, finish, gotoReady } from './lib/ego-driver.mjs';
+import { startVite, verifyFetch } from './lib/verify-server.mjs';
 import { waitFor } from './lib/e2e-kit.mjs';
 import { AGENT_PROTOCOL } from '../src/core/protocol.ts';
 import { TOOLS, mcpToolSpecs } from '../src/core/tools.ts';
@@ -16,7 +16,7 @@ const PORT = 5197;
 
 /** 失敗コード付きの REST 呼び出し。 */
 async function rest(url, init) {
-  const r = await fetch(url, init);
+  const r = await verifyFetch(url, init);
   const body = await r.json().catch(() => null);
   return { status: r.status, body, result: { ok: r.ok, isError: !r.ok, code: body?.code, text: body?.error ?? '' } };
 }
@@ -31,7 +31,7 @@ export async function run(ego, _args, opts = {}) {
     const api = `${server.base}/__storycanvas/agent`;
     const caps = await waitFor(
       async () => {
-        const r = await fetch(`${api}/capabilities`);
+        const r = await verifyFetch(`${api}/capabilities`);
         if (!r.ok) return null;
         const body = await r.json();
         return body.page ? body : null;
@@ -86,8 +86,8 @@ export async function run(ego, _args, opts = {}) {
     });
     checks.evalOff = evalr.status === 403 && evalr.result.code === ERROR_CODES.DISABLED;
 
-    await fs.mkdir('/Users/hypersthene/lab/GPUStory-verify', { recursive: true });
-    await page.screenshot({ path: '/Users/hypersthene/lab/GPUStory-verify/capabilities.png' });
+    await fs.mkdir(OUT, { recursive: true });
+    await page.screenshot({ path: `${OUT}capabilities.png` });
     console.log('CAPABILITIES', JSON.stringify({ flags, pageCaps, checks }, null, 2));
     return { ok: Object.values(checks).every(Boolean) };
   } finally {

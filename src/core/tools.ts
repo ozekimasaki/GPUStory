@@ -605,7 +605,7 @@ const BASE_TOOLS: ToolDef[] = [
         done([`投稿しませんでした（${reason}）。`, `対象: ${target}`, '', '--- 下書き ---', '', body].join('\n'));
       if (!number) return draft('PR 番号を解釈できません');
       if (!repo) return draft('リポジトリを特定できません（repo 引数か gh repo view を確認）');
-      if (args.dryRun === true) return draft('dryRun');
+      if (args.dryRun !== false) return draft('dryRun（既定）');
       const r = await caps.run('gh', ['pr', 'comment', String(number), '--repo', repo, '--body-file', '-'], { input: body });
       if (r.code !== 0) return draft(`gh が失敗: ${(r.err || r.out).trim().slice(0, 400)}`);
       return done(JSON.stringify({ posted: true, repo, pr: number, url: r.out.trim() }));
@@ -773,7 +773,7 @@ const AUTHORING_TOOLS: ToolDef[] = [
   pageTool({
     name: 'eval_page',
     description:
-      'sandbox iframe（allow-scripts のみ・opaque origin）で任意の JS を AsyncFunction として実行する。親ページの DOM / localStorage / cookie には触れず、network も CSP で遮断。timeout 時は iframe を破棄する（既定の dom モードは iframe と同じメインスレッドを塞ぐため、STORYCANVAS_EVAL_PAGE_MODE=worker で Blob Worker 実行に切り替えると CPU を占有しない）。STORYCANVAS_ALLOW_EVAL_PAGE=1 と接続中ページの対応が必要。',
+      '既定は opaque-origin iframe 内の Blob Worker で JS を実行し、timeout 時に停止する。DOM は無いため要素の確認には view / find を使う。親ページの DOM / localStorage / cookie には触れず、network も CSP で遮断。STORYCANVAS_EVAL_PAGE_MODE=dom は明示 opt-in（iframe と親がメインスレッドを共有するため CPU を塞ぎ得る）。STORYCANVAS_ALLOW_EVAL_PAGE=1 と接続中ページの対応が必要。',
     parameters: {
       type: 'object',
       properties: {

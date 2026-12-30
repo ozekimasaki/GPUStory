@@ -3,11 +3,15 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { assertNodeVersion } from '../mcp/node-version.mjs';
 
 assertNodeVersion();
-const { AI_SYSTEM_PROMPT, aiToolSpecs, dispatch, mcpToolSpecs, mockChat, runChatTurn } = await import('../src/core/index.ts');
-const { createServerCaps, createToolEnv, resolveBase } = await import('../mcp/runtime.mjs');
+const { AI_SYSTEM_PROMPT, aiToolSpecs, dispatch, mcpToolSpecs, mockChat, runChatTurn } = await import('../runtime/core.mjs');
+const { createServerCaps, createToolEnv, resolveBase, serverFetch } = await import('../mcp/runtime.mjs');
 
 const USAGE = `storycanvas <command> [options]
 
+  init [--root dir]                       既存設定を再利用、または設定ファイルを作成
+  dev [--root dir] [--config f] [--port n]  開発サーバー（既定 127.0.0.1:5174）
+  build [--root dir] [--config f] [--out dir] [--base path]
+                                          静的 StoryCanvas をビルド
   tools                                    公開ツール一覧（JSON）
   call <tool> [json]                       任意のツールを直接呼ぶ
   view [--rect x,y,w,h]                    要素ツリー（world 座標で絞り込み可）
@@ -19,7 +23,8 @@ const USAGE = `storycanvas <command> [options]
   unmark <id>
   resolve <id> [--open]                    解決済みにする（--open で再オープン）
   export                                   未解決の注釈を markdown にまとめる
-  pr_comment <pr> [--repo owner/repo] [--body text] [--dry-run]
+  pr_comment <pr> [--repo owner/repo] [--body text] [--post]
+                                           既定は下書きのみ。--post で投稿
   capabilities                             サーバー／ページの能力とフラグ
   stories [storyId]                        ストーリー一覧（storyId で 1 件）
   select-story <storyId> [--variant v] [--theme light|dark] [--width n] [--locale ja]
@@ -32,7 +37,8 @@ const USAGE = `storycanvas <command> [options]
   eval <code|@file> [--node] [--timeout ms]  任意 JS（要 STORYCANVAS_ALLOW_EVAL_*）
   ai chat <prompt...>                      AI に操作を指示（未設定ならモック）
 
-共通: --base <url>（既定 STORYCANVAS_URL → http://localhost:5174）
+操作コマンド: --base <url>（既定 STORYCANVAS_URL → http://localhost:5174）
+build の --base は静的配信のパス接頭辞。
 `;
 
 const positional = [];
@@ -103,14 +109,14 @@ function parseJsonArg(value) {
 }
 
 async function aiChat(prompt) {
-  const status = await fetch(`${base}/__storycanvas/ai/status`)
+  const status = await serverFetch(base, `${base}/__storycanvas/ai/status`)
     .then((r) => (r.ok ? r.json() : null))
     .catch(() => null);
   const described = await dispatch('describe_canvas', {}, env);
   const system = `${AI_SYSTEM_PROMPT}\n\n${described.ok ? described.text : ''}`;
   const chat = status?.configured
     ? async (messages, tools) => {
-        const r = await fetch(`${base}/__storycanvas/ai/chat`, {
+        const r = await serverFetch(base, `${base}/__storycanvas/ai/chat`, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ messages, tools }),
@@ -131,8 +137,34 @@ async function aiChat(prompt) {
   if (entries.some((e) => e.role === 'error')) process.exitCode = 1;
 }
 
+function projectArg(name) {
+  if (flags[name] === undefined) return undefined;
+  if (typeof flags[name] !== 'string') throw new Error(`--${name} requires a value.`);
+  return flags[name];
+}
+
 try {
   switch (command) {
+    case 'init': {
+      const { initProject } = await import('./project.mjs');
+      process.stdout.write(`${JSON.stringify(await initProject({ cwd: projectArg('root') }), null, 2)}\n`);
+      break;
+    }
+    case 'dev': {
+      const { devProject } = await import('./project.mjs');
+      const port = projectArg('port');
+      const server = await devProject({ cwd: projectArg('root'), configFile: projectArg('config'), port: port === undefined ? 5174 : Number(port) });
+      for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => {
+        void server.close().then(() => process.exit(0));
+      });
+      break;
+    }
+    case 'build': {
+      const { buildProject } = await import('./project.mjs');
+      const result = await buildProject({ cwd: projectArg('root'), configFile: projectArg('config'), outDir: projectArg('out'), base: projectArg('base') });
+      process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+      break;
+    }
     case 'tools':
       process.stdout.write(`${JSON.stringify(mcpToolSpecs(), null, 2)}\n`);
       break;
@@ -189,7 +221,7 @@ try {
     case 'pr_comment': {
       const [pr] = rest;
       if (!pr) usage();
-      else await call('pr_comment', { pr, repo: flags.repo, body: flags.body, dryRun: flags['dry-run'] === true });
+      else await call('pr_comment', { pr, repo: flags.repo, body: flags.body, dryRun: flags.post !== true });
       break;
     }
     case 'capabilities':

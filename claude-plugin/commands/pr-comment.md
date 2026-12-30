@@ -5,9 +5,9 @@ argument-hint: "<PR 番号または URL> [本文]"
 
 storycanvas MCP サーバーの `pr_comment` ツールを呼ぶ。**投稿は取り消せないので、必ず次の順序で進める。**
 
-1. まず `dryRun: true` で呼び、下書き（対象 PR と本文）をそのままユーザーに提示する。
+1. `dryRun` を省略するか `dryRun: true` で呼ぶ。ツールの既定は下書きで、投稿しない。対象 PR と本文をそのままユーザーに提示する。
 2. ユーザーが「この内容で投稿して」と明示するまで、`dryRun: false` で呼ばない。
-3. 承認後に投稿し、戻り値の `{posted, repo, pr, url}` を報告する。
+3. 承認後に `dryRun: false` で呼んで投稿し、戻り値の `{posted, repo, pr, url}` を報告する。
 
 補足:
 

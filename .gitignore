@@ -1,5 +1,7 @@
 node_modules/
 dist/
+/runtime/
+/vite/config.mjs
 .vrt/
 *.local
 .agent/
@@ -9,3 +11,4 @@ dist/
 /out/
 /.storycanvas/
 storybook-static/
+/.marks/

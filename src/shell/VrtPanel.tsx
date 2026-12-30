@@ -72,7 +72,7 @@ export function VrtPanel({
   return (
     <section
       aria-label="ビジュアル差分結果"
-      className="fixed bottom-10 right-3 z-20 max-h-[70vh] w-96 overflow-y-auto rounded-lg border p-3 text-xs shadow-lg"
+      className="fixed bottom-10 right-3 z-20 max-h-[70dvh] w-96 max-w-[calc(100dvw-1.5rem)] overflow-y-auto rounded-lg border p-3 text-xs shadow-lg"
       style={{ background: 'light-dark(#ffffff, #16161a)', borderColor: 'light-dark(#e4e4e7, #2c2c31)' }}
     >
       <div className="mb-2 flex items-center justify-between">

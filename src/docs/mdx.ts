@@ -2,11 +2,7 @@ import type { ComponentType } from 'react';
 import type { MdxDocFile } from './registry';
 import { splitFrontmatter } from './source';
 
-const rawDocs = import.meta.glob('../**/*.docs.mdx', {
-  eager: true,
-  query: '?raw',
-  import: 'default',
-}) as Record<string, string>;
+import { mdxFiles as rawDocs } from 'virtual:sc-mdx-files';
 
 export const mdxDocFiles: MdxDocFile[] = Object.entries(rawDocs)
   .map(([path, source]) => {

@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { openSpace, finish, gotoReady } from './lib/ego-driver.mjs';
+import { OUT, openSpace, finish, gotoReady } from './lib/ego-driver.mjs';
 import { startVite } from './lib/verify-server.mjs';
 import { callTool, expectErrorCode, waitFor } from './lib/e2e-kit.mjs';
 import { ERROR_CODES } from '../src/core/errors.ts';
@@ -50,7 +50,7 @@ async function cleanup(root) {
     fs.rm(path.join(root, 'src/components/generated'), { recursive: true, force: true }),
     fs.rm(path.join(root, 'out/verify-export'), { recursive: true, force: true }),
     fs.rm(path.join(root, 'out/verify-write.txt'), { force: true }),
-    fs.rm(path.join(root, '.storycanvas'), { recursive: true, force: true }),
+    fs.rm(path.join(root, '.storycanvas', `agent-token-${PORT}`), { force: true }),
   ]);
 }
 
@@ -182,8 +182,8 @@ export async function run(ego, _args, opts = {}) {
     checks.editDryRun = !edited.isError && edited.json?.dryRun === true && unchanged.title === spec.title;
 
     await page.evaluate(() => localStorage.removeItem('storycanvas.ai.instances.v1'));
-    await fs.mkdir('/Users/hypersthene/lab/GPUStory-verify', { recursive: true });
-    await page.screenshot({ path: '/Users/hypersthene/lab/GPUStory-verify/authoring.png' });
+    await fs.mkdir(OUT, { recursive: true });
+    await page.screenshot({ path: `${OUT}authoring.png` });
     console.log('AUTHORING', JSON.stringify(checks, null, 2));
     return { ok: Object.values(checks).every(Boolean) };
   } finally {

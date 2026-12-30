@@ -8,11 +8,11 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { OUT, openSpace, finish, gotoReady } from './lib/ego-driver.mjs';
+import { BASE as APP_BASE, OUT, openSpace, finish, gotoReady } from './lib/ego-driver.mjs';
 import { callTool, waitFor } from './lib/e2e-kit.mjs';
 
 const PHASE3 = `${OUT}phase3/`;
-const BASE = 'http://localhost:5174';
+const BASE = APP_BASE.replace(/\/$/, '');
 
 export async function run(ego, _args, opts = {}) {
   await fs.mkdir(PHASE3, { recursive: true });
@@ -21,6 +21,7 @@ export async function run(ego, _args, opts = {}) {
   const contract = JSON.parse(readFileSync(path.join(root, 'contract', 'tools.json'), 'utf8'));
   const { task, page } = await openSpace(ego);
   const client = new Client({ name: 'storycanvas-verify', version: '0.0.1' });
+  let markId;
   try {
     const ready = async () => {
       await page.waitForFunction('typeof window.__scMountMs === "number"', undefined, { timeout: 120000 });
@@ -68,13 +69,15 @@ export async function run(ego, _args, opts = {}) {
     const targetId = f.json?.hits?.[0]?.id;
     const marksBefore = await page.evaluate(() => window.__scMarks.count());
     const marksFile = `${root}/.marks/marks.json`;
-    const fileBefore = JSON.parse(await fs.readFile(marksFile, 'utf8')).length;
-    const markRes = await call('mark', { kind: 'pin', target: targetId, text: 'agent pin' });
+    const fileBefore = await fs.readFile(marksFile, 'utf8').then((t) => JSON.parse(t).length).catch(() => 0);
+    const markText = 'agent pin: 長いレビュー注釈でもピンの外にはみ出さない';
+    const markRes = await call('mark', { kind: 'pin', target: targetId, text: markText });
     if (markRes.isError) {
       out.markError = markRes.text;
       console.log('mark error', out.markError);
     } else {
       out.markId = markRes.json?.id;
+      markId = out.markId;
     }
     // ページへの mark:add 反映とファイル保存は非同期。件数が増えるまで待つ。
     await page.waitForFunction(`window.__scMarks.count() > ${marksBefore}`, undefined, { timeout: 5000 }).catch(() => {});
@@ -86,10 +89,20 @@ export async function run(ego, _args, opts = {}) {
     const saved = JSON.parse(await fs.readFile(marksFile, 'utf8'));
     out.marksFile = saved.length;
     out.marksDelta = { page: out.marksAfterAdd - marksBefore, file: out.marksFile - fileBefore };
+    out.pinBounds = await page.evaluate((text) => {
+      const pin = [...document.querySelectorAll('[title]')].find(node => node.title === text);
+      return {
+        present: !!pin,
+        width: pin?.clientWidth,
+        height: pin?.clientHeight,
+        scrollWidth: pin?.scrollWidth,
+        scrollHeight: pin?.scrollHeight,
+        fits: !!pin && pin.scrollWidth <= pin.clientWidth && pin.scrollHeight <= pin.clientHeight,
+      };
+    }, markText);
     await page.screenshot({ path: `${PHASE3}w5-mark-pin.png` });
     console.log('mark', out.markId, 'page', out.marksAfterAdd, 'file', out.marksFile, 'delta', JSON.stringify(out.marksDelta));
 
-    // W7: 実ユーザー入力（検索タイプ）で layout が変化 → 短時間で view が更新される
     const before = out.view.view.length;
     await page.click('[data-testid="toolbar-search"]');
     await page.keyboard.type('switch');
@@ -112,6 +125,7 @@ export async function run(ego, _args, opts = {}) {
     console.log('reload marks', out.marksAfterReload);
 
     const un = await call('unmark', { id: out.markId });
+    if (!un.isError && un.json?.removed) markId = undefined;
     // ページへの mark:remove 反映は非同期。固定待ちではなく件数が減るまで待つ。
     await page
       .waitForFunction(`window.__scMarks.count() < ${out.marksAfterAdd}`, undefined, { timeout: 5000 })
@@ -129,6 +143,7 @@ export async function run(ego, _args, opts = {}) {
       findWorks: (f.json?.hits?.length ?? 0) > 0,
       capturePng: out.capture.magic.startsWith('89504e47') && out.capture.width > 100,
       marksAdded: out.marksDelta.page === 1 && out.marksDelta.file === 1,
+      pinFits: out.pinBounds.fits,
       restored: out.marksAfterReload === out.marksAfterAdd,
       unmarked: out.marksAfterUnmark === out.marksAfterAdd - 1,
       viewUpdated: v2.updatedAt > out.view.updatedAt || v2.view.length !== before,
@@ -138,10 +153,16 @@ export async function run(ego, _args, opts = {}) {
     return { ok: Object.values(out.ok).every(Boolean) };
   } finally {
     try {
-      await client.close();
-    } catch {
-      // 接続前に失敗した場合は何もしない。
+      if (markId) {
+        const removed = await callTool(client, 'unmark', { id: markId });
+        if (removed.isError) throw new Error(`mark cleanup: ${removed.text}`);
+      }
+    } finally {
+      try {
+        await client.close();
+      } finally {
+        await finish(task);
+      }
     }
-    await finish(task);
   }
 }

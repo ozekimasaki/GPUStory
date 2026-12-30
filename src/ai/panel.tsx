@@ -42,7 +42,7 @@ export function AiPanel({ ctx, onClose }: { ctx: PluginContext; onClose: () => v
   return (
     <section
       aria-label="AI アシスタント"
-      className="fixed bottom-10 right-3 z-20 flex max-h-[70vh] w-96 flex-col gap-2 rounded-lg border p-3 text-xs shadow-lg"
+      className="fixed bottom-10 right-3 z-20 flex max-h-[70dvh] w-96 max-w-[calc(100dvw-1.5rem)] flex-col gap-2 rounded-lg border p-3 text-xs shadow-lg"
       style={{ background: 'light-dark(#ffffff, #16161a)', borderColor: 'light-dark(#e4e4e7, #2c2c31)' }}
     >
       <div className="flex items-center gap-2">
@@ -116,7 +116,7 @@ export function AiPanel({ ctx, onClose }: { ctx: PluginContext; onClose: () => v
           onChange={(e) => setInput(e.target.value)}
           aria-label="AI への指示"
           placeholder="指示を入力"
-          className="sc-field h-8 flex-1"
+          className="sc-field h-8 min-w-0 flex-1"
           style={{ borderColor: 'light-dark(#e4e4e7,#2c2c31)' }}
         />
         <button

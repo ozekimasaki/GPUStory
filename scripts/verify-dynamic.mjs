@@ -5,7 +5,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openSpace, finish, gotoReady, OUT } from './lib/ego-driver.mjs';
-import { startVite } from './lib/verify-server.mjs';
+import { startVite, verifyFetch } from './lib/verify-server.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = 5201;
@@ -37,7 +37,7 @@ const SPEC = {
         text: 'fetch',
         on: {
           click: [
-            { type: 'fetch', key: 'result', errorKey: 'error', method: 'GET', url: '/__storycanvas/agent/capabilities' },
+            { type: 'fetch', key: 'result', errorKey: 'error', method: 'GET', url: '/index.json' },
           ],
         },
       },
@@ -49,7 +49,7 @@ const SPEC = {
 };
 
 async function post(endpoint, body) {
-  const r = await fetch(`${BASE}/__storycanvas/agent${endpoint}`, {
+  const r = await verifyFetch(`${BASE}/__storycanvas/agent${endpoint}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
@@ -166,7 +166,7 @@ export async function run(ego, _args, opts = {}) {
     await page.waitForFunction(
       (story) => {
         const cell = document.querySelector(`[data-sc-key^="${story}/"]`);
-        return (cell?.querySelector('[data-testid="sc-result"]')?.textContent ?? '').includes('protocol');
+        return (cell?.querySelector('[data-testid="sc-result"]')?.textContent ?? '').includes('entries');
       },
       STORY,
       { timeout: 10000 },
@@ -175,7 +175,7 @@ export async function run(ego, _args, opts = {}) {
       (story) => document.querySelector(`[data-sc-key^="${story}/"] [data-testid="sc-result"]`)?.textContent ?? '',
       STORY,
     );
-    check('fetch-rendered', fetchText.includes('"protocol"'), fetchText.slice(0, 80));
+    check('fetch-rendered', fetchText.includes('"entries"'), fetchText.slice(0, 80));
 
     await page.screenshot({ path: `${OUT}dynamic.png` });
     await fs.writeFile(`${OUT}dynamic.json`, JSON.stringify(out, null, 2));

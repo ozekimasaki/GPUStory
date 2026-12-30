@@ -9,7 +9,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openSpace, finish, gotoReady } from './lib/ego-driver.mjs';
-import { startVite } from './lib/verify-server.mjs';
+import { startVite, verifyFetch } from './lib/verify-server.mjs';
 import { createServerCaps, createToolEnv } from '../mcp/runtime.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -98,17 +98,17 @@ async function readTree(dir) {
 
 async function snapshotList(base, includeTree = false, storyId = STORY_ID) {
   const q = includeTree ? '?include=tree' : '';
-  return fetch(`${base}/__storycanvas/agent/export/snapshot/${encodeURIComponent(storyId)}${q}`).then((r) => r.json());
+  return verifyFetch(`${base}/__storycanvas/agent/export/snapshot/${encodeURIComponent(storyId)}${q}`).then((r) => r.json());
 }
 
 async function deleteSnapshots(base, storyId) {
-  await fetch(`${base}/__storycanvas/agent/export/snapshot/${encodeURIComponent(storyId)}`, { method: 'DELETE' });
+  await verifyFetch(`${base}/__storycanvas/agent/export/snapshot/${encodeURIComponent(storyId)}`, { method: 'DELETE' });
 }
 
 async function waitPageGone(base) {
   const deadline = Date.now() + 5000;
   for (;;) {
-    const caps = await fetch(`${base}/__storycanvas/agent/capabilities`).then((r) => r.json());
+    const caps = await verifyFetch(`${base}/__storycanvas/agent/capabilities`).then((r) => r.json());
     if (!caps.page) return true;
     if (Date.now() > deadline) return false;
     await new Promise((resolve) => setTimeout(resolve, 50)); // hygiene-allow: raw-sleep
@@ -138,10 +138,10 @@ export async function run(ego, _args, opts = {}) {
     await fs.rm(path.join(root, LIVE_DIR), { recursive: true, force: true });
     await fs.rm(path.join(root, SERVER_DIR), { recursive: true, force: true });
     await fs.rm(path.join(root, SOURCE), { force: true });
-    await fetch(`${server.base}/__storycanvas/agent/export/snapshot/${encodeURIComponent(STORY_ID)}`, {
+    await verifyFetch(`${server.base}/__storycanvas/agent/export/snapshot/${encodeURIComponent(STORY_ID)}`, {
       method: 'DELETE',
     });
-    const created = await fetch(`${server.base}/__storycanvas/agent/scaffold/story`, {
+    const created = await verifyFetch(`${server.base}/__storycanvas/agent/scaffold/story`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ spec, mode: 'tsx', overwrite: true, reload: true }),
@@ -192,7 +192,6 @@ export async function run(ego, _args, opts = {}) {
     }
     check('snapshot:tree-equal', sameTrees, treeDetail);
 
-    // 描画済みページが開いていても、mode:static は live DOM ではなく snapshot を使う。
     const explicit = await dispatch('export_component', { storyId: STORY_ID, all: true, mode: 'static' }, env);
     const explicitPayload = parse(explicit);
     check('static:explicit-mode', explicitPayload?.mode === 'static', explicitPayload?.mode);
@@ -203,7 +202,6 @@ export async function run(ego, _args, opts = {}) {
       explicitPayload?.notes,
     );
 
-    // 実 story（TSX / CSF、ID に '/' を含む）でも live export で snapshot が保存される。
     for (const realId of REAL_STORIES) {
       const encoded = encodeURIComponent(realId);
       await deleteSnapshots(server.base, realId);
@@ -266,7 +264,6 @@ export async function run(ego, _args, opts = {}) {
     const changed = liveNames.filter((name) => liveFiles[name] !== serverFiles[name]);
     check('files:same-bytes', changed.length === 0, changed.slice(0, 3));
 
-    // ページ無しでも実 story の snapshot から同じ 10 形式・同じバイト列が出る。
     for (const realId of REAL_STORIES) {
       const slug = realId.replace(/\//g, '__');
       const startedAt = Date.now();
@@ -295,7 +292,6 @@ export async function run(ego, _args, opts = {}) {
       check(`real:same-bytes:${realId}`, diff.length === 0, diff.slice(0, 3));
     }
 
-    // ソース変更で fingerprint が変わり、snapshot は使われない。
     await fs.writeFile(path.join(root, SOURCE), `${sourceBefore}\n// snapshot invalidation probe\n`);
     const invalidated = await snapshotList(server.base);
     check('invalidate:source', invalidated.count === 0 && (invalidated.invalid ?? []).length > 0, invalidated.invalid?.length);
@@ -309,7 +305,6 @@ export async function run(ego, _args, opts = {}) {
     const restored = await snapshotList(server.base);
     check('invalidate:source-restored', restored.count === liveModel.variants.length, restored.count);
 
-    // グローバル CSS の変更でも無効になる。
     await fs.writeFile(path.join(root, CSS), `${cssBefore}\n/* snapshot invalidation probe */\n`);
     const cssInvalidated = await snapshotList(server.base);
     check('invalidate:css', cssInvalidated.count === 0 && (cssInvalidated.invalid ?? []).length > 0, cssInvalidated.invalid?.length);
@@ -317,7 +312,6 @@ export async function run(ego, _args, opts = {}) {
     const cssRestored = await snapshotList(server.base);
     check('invalidate:css-restored', cssRestored.count === liveModel.variants.length, cssRestored.count);
 
-    // 上限超過は 413 で拒否し、既存 snapshot を残す。
     const baseRecord = cssRestored.records[0];
     const huge = {
       schema: 1,
@@ -343,7 +337,7 @@ export async function run(ego, _args, opts = {}) {
         },
       ],
     };
-    const rejected = await fetch(`${server.base}/__storycanvas/agent/export/snapshot`, {
+    const rejected = await verifyFetch(`${server.base}/__storycanvas/agent/export/snapshot`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(huge),

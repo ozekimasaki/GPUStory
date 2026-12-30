@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 import { CAPTURE_PROPS } from '../src/export/captureProps.ts';
 import {
   SNAPSHOT_LIMITS,
@@ -24,8 +25,9 @@ import type { SnapshotEnvironment, SnapshotRecord, SnapshotStoryMeta, SnapshotVa
 import type { ExportModel } from '../src/export/types.ts';
 import type { WorkspaceState } from './flags';
 import { isStoryId } from './story-id.ts';
+import { assertPrivatePath } from './private-storage.ts';
 
-const SNAPSHOT_DIR = '.storycanvas/export-snapshots/v1';
+const SNAPSHOT_REL = 'export-snapshots/v1';
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return !!v && typeof v === 'object' && !Array.isArray(v);
@@ -59,7 +61,7 @@ function inside(root: string, abs: string): boolean {
 }
 
 export function snapshotDirectory(state: WorkspaceState, storyId: string): string {
-  return path.join(state.root, SNAPSHOT_DIR, storyId);
+  return assertPrivatePath(state.root, path.join(SNAPSHOT_REL, storyId), 'directory');
 }
 
 async function hashFile(abs: string): Promise<string> {
@@ -91,10 +93,14 @@ async function globalHashes(state: WorkspaceState): Promise<{
   glisseVersion: string;
   capturePropsHash: string;
 }> {
-  const cssHash = await hashFile(path.join(state.root, 'src/styles/app.css'));
+  const runtimeRoot = fileURLToPath(new URL('../', import.meta.url));
+  const cssHash = sha256(JSON.stringify(await Promise.all([
+    hashFile(path.join(runtimeRoot, 'src/styles/app.css')),
+    hashFile(path.join(state.root, 'src/styles/app.css')),
+  ])));
   let glisseVersion = '';
   try {
-    const pkg = JSON.parse(await fsp.readFile(path.join(state.root, 'package.json'), 'utf8')) as {
+    const pkg = JSON.parse(await fsp.readFile(path.join(runtimeRoot, 'package.json'), 'utf8')) as {
       dependencies?: Record<string, string>;
       devDependencies?: Record<string, string>;
     };
@@ -121,7 +127,8 @@ async function ensureLoaded(state: WorkspaceState, storyId: string): Promise<voi
   for (const name of names) {
     if (!name.endsWith('.json')) continue;
     try {
-      const raw = JSON.parse(await fsp.readFile(path.join(dir, name), 'utf8')) as unknown;
+      const file = assertPrivatePath(state.root, path.join(SNAPSHOT_REL, storyId, name), 'file');
+      const raw = JSON.parse(await fsp.readFile(file, 'utf8')) as unknown;
       const record = normalizeRecord(raw);
       if (!record || record.storyId !== storyId || record.key !== path.basename(name, '.json')) continue;
       if (snapshotBytes(record) > SNAPSHOT_LIMITS.variantBytes) continue;
@@ -155,16 +162,27 @@ async function diskTotalBytes(state: WorkspaceState, exclude: ReadonlySet<string
       }
     }
   };
-  await walk(path.join(state.root, SNAPSHOT_DIR));
+  await walk(assertPrivatePath(state.root, SNAPSHOT_REL, 'directory'));
   return total;
 }
 
 async function writeRecord(state: WorkspaceState, record: SnapshotRecord): Promise<void> {
-  const dir = snapshotDirectory(state, record.storyId);
-  await fsp.mkdir(dir, { recursive: true });
-  const abs = path.join(dir, `${record.key}.json`);
+  const relativeDir = path.join(SNAPSHOT_REL, record.storyId);
+  const dir = assertPrivatePath(state.root, relativeDir, 'directory');
+  await fsp.mkdir(dir, { recursive: true, mode: 0o700 });
+  assertPrivatePath(state.root, relativeDir, 'directory');
+  const abs = assertPrivatePath(state.root, path.join(relativeDir, `${record.key}.json`), 'file');
   const tmp = `${abs}.${process.pid}.${Date.now()}.tmp`;
-  await fsp.writeFile(tmp, JSON.stringify(record));
+  const fd = await fsp.open(
+    tmp,
+    fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC | fs.constants.O_NOFOLLOW,
+    0o600,
+  );
+  try {
+    await fd.writeFile(JSON.stringify(record));
+  } finally {
+    await fd.close();
+  }
   await fsp.rename(tmp, abs);
 }
 
@@ -304,7 +322,8 @@ export async function purgeSnapshots(state: WorkspaceState, storyId: string): Pr
   const keys = [...(state.snapshots.byStory.get(storyId)?.keys() ?? [])];
   state.snapshots.byStory.set(storyId, new Map());
   if (state.flags.write) {
-    await fsp.rm(snapshotDirectory(state, storyId), { recursive: true, force: true });
+    const dir = assertPrivatePath(state.root, path.join(SNAPSHOT_REL, storyId), 'directory');
+    await fsp.rm(dir, { recursive: true, force: true });
   }
   return keys;
 }

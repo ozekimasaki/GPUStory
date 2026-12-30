@@ -43,7 +43,7 @@ export function Shortcuts({ onClose }: { onClose: () => void }) {
             onClick={onClose}
             aria-label="閉じる"
             data-testid="shortcuts-close"
-            className="flex h-7 w-7 items-center justify-center rounded-md text-[light-dark(#71717a,#a1a1aa)] hover:bg-[light-dark(#f4f4f5,#27272a)]"
+            className="sc-ctl sc-ctl-icon text-[light-dark(#71717a,#a1a1aa)] hover:bg-[light-dark(#f4f4f5,#27272a)]"
           >
             <X size={15} aria-hidden />
           </button>

@@ -1,6 +1,8 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { ERROR_CODES } from '../src/core/errors.ts';
+import { readFileSync, statSync } from 'node:fs';
+import path from 'node:path';
+import { ERROR_CODES } from '../runtime/core.mjs';
 
 const DEFAULT_BASE = 'http://localhost:5174';
 
@@ -17,12 +19,46 @@ export function resolveBase(argv = process.argv, env = process.env) {
   return (at !== -1 ? argv[at + 1] : env.STORYCANVAS_URL) ?? DEFAULT_BASE;
 }
 
+function findToken(repoDir, port) {
+  const name = `agent-token-${port}`;
+  let directory = path.resolve(repoDir);
+  for (;;) {
+    const file = path.join(directory, '.storycanvas', name);
+    try {
+      if (statSync(file).isFile()) return readFileSync(file, 'utf8').trim();
+    } catch (error) {
+      if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error;
+    }
+    const parent = path.dirname(directory);
+    if (parent === directory) {
+      throw coded(
+        `No dev-server token for port ${port} under ${path.resolve(repoDir)} or its ancestors. Start the StoryCanvas dev server for that port or set STORYCANVAS_REPO_DIR to the project root.`,
+        ERROR_CODES.NOT_FOUND,
+      );
+    }
+    directory = parent;
+  }
+}
+
+export function serverFetch(base, input, init, { repoDir = process.env.STORYCANVAS_REPO_DIR ?? process.cwd() } = {}) {
+  const server = new URL(base);
+  const url = new URL(input, `${server.origin}/`);
+  if (!['localhost', '127.0.0.1', '[::1]'].includes(server.hostname) || url.origin !== server.origin || !url.pathname.startsWith('/__storycanvas/')) {
+    throw coded('Agent requests must target the local dev server', ERROR_CODES.FORBIDDEN_ORIGIN);
+  }
+  const port = server.port || (server.protocol === 'https:' ? '443' : '80');
+  const token = findToken(repoDir, port);
+  const headers = new Headers(init?.headers);
+  headers.set('x-storycanvas-token', token);
+  return fetch(url, { ...init, headers, redirect: 'error' });
+}
+
 /** コアの server 側ツールが使う I/O。MCP と CLI が同じ実装を共有する。 */
 export function createServerCaps({ base, repoDir, timeoutMs = 12000 } = {}) {
   const API = `${String(base).replace(/\/$/, '')}/__storycanvas/agent`;
 
   const http = async (path, init) => {
-    const r = await fetch(API + path, init);
+    const r = await serverFetch(base, API + path, init, { repoDir });
     if (r.status === 204) return { status: r.status, body: null };
     const text = await r.text();
     let body = null;
@@ -52,7 +88,7 @@ export function createServerCaps({ base, repoDir, timeoutMs = 12000 } = {}) {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeout);
     try {
-      const r = await fetch(`${API}/results/${req.id}`, { signal: ctrl.signal });
+      const r = await serverFetch(base, `${API}/results/${req.id}`, { signal: ctrl.signal }, { repoDir });
       if (r.status === 404) {
         const body = await r.json().catch(() => null);
         const code = body?.code === ERROR_CODES.TIMEOUT ? ERROR_CODES.TIMEOUT : ERROR_CODES.NO_PAGE;

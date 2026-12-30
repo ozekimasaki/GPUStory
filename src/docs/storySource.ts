@@ -1,9 +1,4 @@
-/** CSF の生ソース。Docs の Source ブロックで定義を切り出すために使う。 */
-const raws = import.meta.glob('../stories/**/*.stories.tsx', {
-  eager: true,
-  query: '?raw',
-  import: 'default',
-}) as Record<string, string>;
+import { csfRawStoryFiles as raws } from 'virtual:sc-story-files';
 
 function normalize(path: string): string {
   // 相対 glob（./・../stories/）と main config 由来の root 相対 glob（/src/stories/）を同じ key に揃える。

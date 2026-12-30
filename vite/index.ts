@@ -7,6 +7,7 @@ import { defaultWorkspaceState } from './flags';
 import { workspacePlugin } from './workspace';
 import { docgenPlugin } from './docgen';
 import { mainConfigPlugin } from './mainConfig';
+import { originGuardPlugin } from './origin-guard.ts';
 import type { NormalizedMainConfig } from '../src/storybook/config.ts';
 
 export interface StorycanvasPluginOptions {
@@ -19,6 +20,7 @@ export interface StorycanvasPluginOptions {
 export function storycanvasPlugin(opts: StorycanvasPluginOptions = {}): Plugin[] {
   const state = defaultWorkspaceState();
   return [
+    originGuardPlugin(state),
     ...(opts.mainConfig ? [mainConfigPlugin(opts.mainConfig)] : []),
     baselinePlugin({ dir: opts.baselinesDir }),
     agentPlugin({

@@ -1,7 +1,7 @@
 {
   "name": "storycanvas",
   "displayName": "StoryCanvas",
-  "version": "0.4.0",
+  "version": "0.1.0",
   "description": "StoryCanvas の無限キャンバスを操作する。表示・検索・撮影・注釈の追加と解決・PR コメント投稿・AI によるセル操作を CLI と MCP で提供する。",
   "author": {
     "name": "Masaki Ozeki"

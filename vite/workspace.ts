@@ -18,6 +18,7 @@ import { ERROR_CODES } from '../src/core/errors.ts';
 import { readWorkspaceFlags } from './flags';
 import type { WorkspaceState } from './flags';
 import { HttpError, atomicWrite, resolveWritePath } from './write-guard';
+import { appendPrivateFile } from './private-storage.ts';
 import { permissionFlags } from './eval-policy.mjs';
 import { isStoryId } from './story-id.ts';
 import {
@@ -114,9 +115,7 @@ function assertGeneratedTsx(rel: string, source: string): void {
 function audit(state: WorkspaceState, entry: Record<string, unknown>): void {
   if (!state.flags.audit) return;
   try {
-    const dir = path.join(state.root, '.storycanvas');
-    fs.mkdirSync(dir, { recursive: true });
-    fs.appendFileSync(path.join(dir, 'audit.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), ...entry })}\n`);
+    appendPrivateFile(state.root, 'audit.jsonl', `${JSON.stringify({ at: new Date().toISOString(), ...entry })}\n`);
   } catch {
     // 監査ログの失敗で本体を止めない。
   }
@@ -293,12 +292,15 @@ export function workspacePlugin(state: WorkspaceState): Plugin {
       // import.meta.glob はファイル追加時に古い変換結果がキャッシュされ得る。
       // 生成ディレクトリを glob するモジュールを明示的に無効化してから reload / HMR する。
       const invalidateGlobHosts = (abs?: string) => {
-        const files = ['src/stories/loader.ts', 'src/stories/specSource.ts', 'src/stories/csf.ts'];
+        const files = ['loader.ts', 'specSource.ts', 'csf.ts'].map(file => fileURLToPath(new URL(`../src/stories/${file}`, import.meta.url)));
         if (abs) files.push(abs);
-        for (const rel of files) {
-          const file = path.isAbsolute(rel) ? rel : path.join(state.root, rel);
+        for (const file of files) {
           const mods = server.moduleGraph.getModulesByFile(file);
           for (const mod of mods ?? []) server.moduleGraph.invalidateModule(mod);
+        }
+        for (const id of ['sc-story-files', 'sc-json-files', 'sc-mdx-files', 'sc-preview-files', 'sc-plugin-files']) {
+          const mod = server.moduleGraph.getModuleById(`\0virtual:${id}`);
+          if (mod) server.moduleGraph.invalidateModule(mod);
         }
       };
 
@@ -329,19 +331,7 @@ export function workspacePlugin(state: WorkspaceState): Plugin {
               );
             }
           };
-          const checkOrigin = () => {
-            if (req.method === 'GET' || req.method === 'HEAD') return;
-            const origin = req.headers.origin;
-            if (!origin) return;
-            const proto = (req.headers['x-forwarded-proto'] as string | undefined) ?? 'http';
-            const own = `${proto}://${req.headers.host ?? ''}`;
-            if (origin !== own && !state.flags.origins.includes(origin)) {
-              throw new HttpError(403, `Origin が許可されていません: ${origin}`, ERROR_CODES.FORBIDDEN_ORIGIN);
-            }
-          };
-
           try {
-            checkOrigin();
 
             if (head === 'capabilities' && req.method === 'GET') {
               const now = Date.now();

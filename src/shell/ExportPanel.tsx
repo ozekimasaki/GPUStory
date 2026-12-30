@@ -82,7 +82,7 @@ export function ExportPanel({ instances, onClose }: ExportPanelProps) {
       data-testid="export-panel"
       data-format={activeFormat?.id ?? ''}
       data-files={files.length}
-      className="fixed right-3 top-14 z-20 flex max-h-[78vh] w-[26rem] flex-col gap-2 rounded-lg border p-3 text-xs shadow-lg"
+      className="fixed right-3 top-14 z-20 flex max-h-[78dvh] w-[26rem] max-w-[calc(100dvw-1.5rem)] flex-col gap-2 rounded-lg border p-3 text-xs shadow-lg"
       style={{ background: 'light-dark(#ffffff, #16161a)', borderColor: 'light-dark(#e4e4e7, #2c2c31)' }}
     >
       <div className="flex items-center gap-2">

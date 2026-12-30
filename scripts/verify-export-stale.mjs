@@ -6,7 +6,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openSpace, finish, gotoReady } from './lib/ego-driver.mjs';
-import { startVite } from './lib/verify-server.mjs';
+import { startVite, verifyFetch } from './lib/verify-server.mjs';
 import { waitFor } from './lib/e2e-kit.mjs';
 import { createServerCaps, createToolEnv } from '../mcp/runtime.mjs';
 
@@ -61,7 +61,7 @@ export async function run(ego, _args, opts = {}) {
   };
   let task = null;
   try {
-    const created = await fetch(`${server.base}/__storycanvas/agent/scaffold/story`, {
+    const created = await verifyFetch(`${server.base}/__storycanvas/agent/scaffold/story`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ spec, mode: 'json', overwrite: true, reload: true }),
@@ -75,7 +75,7 @@ export async function run(ego, _args, opts = {}) {
     const { page } = opened;
     await gotoReady(page, `${server.base}/?mode=dom&force=1`, { settle: 1200 });
 
-    const liveCaps = await fetch(`${server.base}/__storycanvas/agent/capabilities`).then((r) => r.json());
+    const liveCaps = await verifyFetch(`${server.base}/__storycanvas/agent/capabilities`).then((r) => r.json());
     check('caps:live', !!liveCaps.page?.clientId && !!liveCaps.page?.bootId, liveCaps.page?.bootId);
 
     let liveOk = 0;
@@ -92,7 +92,7 @@ export async function run(ego, _args, opts = {}) {
 
     await page.goto('about:blank', { waitUntil: 'domcontentloaded' });
     const closed = await waitFor(async () => {
-      const caps = await fetch(`${server.base}/__storycanvas/agent/capabilities`).then((r) => r.json());
+      const caps = await verifyFetch(`${server.base}/__storycanvas/agent/capabilities`).then((r) => r.json());
       return caps.page === null ? caps : null;
     }, { label: 'caps:closed', timeout: 3000 });
     check('caps:closed', closed.page === null, JSON.stringify(closed.page));
@@ -113,7 +113,7 @@ export async function run(ego, _args, opts = {}) {
     // heartbeat の無い能力は TTL で消える。
     const fakeClient = 'verify-stale-client';
     const fakeBoot = 'verify-stale-boot';
-    const fake = await fetch(`${server.base}/__storycanvas/agent/page-capabilities`, {
+    const fake = await verifyFetch(`${server.base}/__storycanvas/agent/page-capabilities`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
@@ -125,13 +125,13 @@ export async function run(ego, _args, opts = {}) {
       }),
     });
     check('ttl:published', fake.status === 200, fake.status);
-    const fresh = await fetch(`${server.base}/__storycanvas/agent/capabilities`).then((r) => r.json());
+    const fresh = await verifyFetch(`${server.base}/__storycanvas/agent/capabilities`).then((r) => r.json());
     check('ttl:fresh', fresh.page?.clientId === fakeClient, fresh.page?.clientId);
     await new Promise((r) => setTimeout(r, 10400)); // hygiene-allow: raw-sleep — TTL 10 秒の経過そのものを検証する
-    const stale = await fetch(`${server.base}/__storycanvas/agent/capabilities`).then((r) => r.json());
+    const stale = await verifyFetch(`${server.base}/__storycanvas/agent/capabilities`).then((r) => r.json());
     check('ttl:expired', stale.page === null, JSON.stringify(stale.page));
     check('ttl:diagnostic', stale.pageStale?.clientId === fakeClient && stale.pageStale?.ageMs >= 10000, JSON.stringify(stale.pageStale));
-    await fetch(`${server.base}/__storycanvas/agent/page-capabilities?clientId=${encodeURIComponent(fakeClient)}`, {
+    await verifyFetch(`${server.base}/__storycanvas/agent/page-capabilities?clientId=${encodeURIComponent(fakeClient)}`, {
       method: 'DELETE',
     });
 

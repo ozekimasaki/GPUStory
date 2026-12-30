@@ -1,4 +1,5 @@
 import { mockChat } from '../core/index.ts';
+import { agentFetch } from '../agent/http';
 import type { ChatMessage, ChatResult, ToolSpec } from '../core/index.ts';
 
 const API = '/__storycanvas/ai';
@@ -12,7 +13,7 @@ export interface AiStatus {
 
 export async function fetchAiStatus(): Promise<AiStatus> {
   try {
-    const r = await fetch(`${API}/status`);
+    const r = await agentFetch(`${API}/status`);
     if (!r.ok) throw new Error(String(r.status));
     return (await r.json()) as AiStatus;
   } catch {
@@ -25,7 +26,7 @@ export async function chat(messages: ChatMessage[], tools: ToolSpec[]): Promise<
   const status = await fetchAiStatus();
   if (!status.configured) return mockChat(messages);
   try {
-    const r = await fetch(`${API}/chat`, {
+    const r = await agentFetch(`${API}/chat`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ messages, tools }),

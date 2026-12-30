@@ -27,6 +27,8 @@ export interface NormalizedMainConfig {
   /** root 相対（`/src/...`）の glob。 */
   storyGlobsNative: string[];
   storyGlobsCsf: string[];
+  storyGlobsJson: string[];
+  storyGlobsMdx: string[];
   /** 絶対パスの static dir。 */
   staticDirs: string[];
   refs: Record<string, RefConfig>;
@@ -51,19 +53,20 @@ function toRootGlob(pattern: string, configDir: string, root: string): string {
   return `/${rel.split(path.sep).join('/')}`;
 }
 
-function splitGlobs(globs: readonly string[]): { native: string[]; csf: string[] } {
+function splitGlobs(globs: readonly string[]): { native: string[]; csf: string[]; json: string[]; mdx: string[] } {
   const native: string[] = [];
   const csf: string[] = [];
+  const json: string[] = [];
+  const mdx: string[] = [];
   for (const glob of globs) {
-    if (glob.includes('.stories.')) csf.push(glob);
-    else native.push(glob);
-    // 除外パターンは両方に効かせる（Storybook の negated glob と同じ意図）。
     if (glob.startsWith('!')) {
-      native.push(glob);
-      csf.push(glob);
-    }
+      for (const patterns of [native, csf, json, mdx]) patterns.push(glob);
+    } else if (glob.includes('.stories.')) csf.push(glob);
+    else if (glob.endsWith('.story.json')) json.push(glob);
+    else if (glob.endsWith('.docs.mdx')) mdx.push(glob);
+    else native.push(glob);
   }
-  return { native: [...new Set(native)], csf: [...new Set(csf)] };
+  return { native, csf, json, mdx };
 }
 
 /**
@@ -76,11 +79,11 @@ export function normalizeMainConfig(
 ): NormalizedMainConfig {
   const root = options.root ?? process.cwd();
   const configDir = path.resolve(options.configDir);
-  const stories = input?.stories?.length ? input.stories : DEFAULT_STORY_GLOBS;
+  const stories = input?.stories ?? DEFAULT_STORY_GLOBS;
   const globs = stories.map((pattern) =>
     pattern.startsWith('!') ? `!${toRootGlob(pattern.slice(1), configDir, root)}` : toRootGlob(pattern, configDir, root),
   );
-  const { native, csf } = splitGlobs(globs);
+  const { native, csf, json, mdx } = splitGlobs(globs);
   const refs = { ...(input?.refs ?? {}) };
   const envRefs = process.env.SC_REFS_JSON;
   if (envRefs) {
@@ -95,6 +98,8 @@ export function normalizeMainConfig(
     stories: [...stories],
     storyGlobsNative: native,
     storyGlobsCsf: csf,
+    storyGlobsJson: stories.length ? ['/src/stories/generated/*.story.json', ...json] : [],
+    storyGlobsMdx: stories.length ? ['/src/**/*.docs.mdx', ...mdx] : [],
     staticDirs,
     refs,
     base: normalizeBase(options.envBase ?? process.env.SC_BASE ?? input?.base),

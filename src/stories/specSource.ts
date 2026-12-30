@@ -3,7 +3,7 @@ import type { StorySpecInput } from '../scaffold/spec.ts';
 import type { StaticStorySource, StoryMeta } from './types';
 import { renderMarkup } from './specRender';
 
-const modules = import.meta.glob('./generated/*.story.json', { eager: true }) as Record<string, { default?: unknown }>;
+import { jsonStoryFiles as modules } from 'virtual:sc-json-files';
 
 /** dev サーバーが index.html へ注入する、fetch / navigate を許す外部 origin。 */
 function fetchOrigins(): string[] {

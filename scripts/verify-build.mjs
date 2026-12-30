@@ -75,10 +75,11 @@ function postJson(server, pathname) {
   }));
 }
 
-export async function run(ego) {
+export async function run(ego, _args, opts = {}) {
+  const nodePath = opts.node ?? process.execPath;
   await fs.mkdir(DIR, { recursive: true });
   // CLI は通常の node で起動する。ego の Node ヘルパーはスクリプト引数を取らず stdin 実行専用のため。
-  const build = await execFileAsync('node', ['cli/build-storybook.mjs', '--base', BASE_PATH], {
+  const build = await execFileAsync(nodePath, ['cli/build-storybook.mjs', '--base', BASE_PATH], {
     cwd: ROOT,
     timeout: 10 * 60 * 1000,
     maxBuffer: 32 * 1024 * 1024,
