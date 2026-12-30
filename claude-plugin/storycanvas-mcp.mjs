@@ -12,7 +12,7 @@ let installed = false;
 if (!repo || !process.env.STORYCANVAS_REPO_DIR) {
   try {
     const require = createRequire(path.join(process.cwd(), 'package.json'));
-    const dir = path.dirname(require.resolve('@ozekimasaki/storycanvas/package.json'));
+    const dir = path.dirname(require.resolve('@maigo999/storycanvas/package.json'));
     if (existsSync(path.join(dir, 'mcp', 'server.mjs'))) {
       repo ??= dir;
       installed = repo === dir && process.cwd() !== repo && !process.cwd().startsWith(repo + path.sep);

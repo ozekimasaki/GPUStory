@@ -18,7 +18,7 @@ for (const file of ['runtime/core.mjs', 'runtime/discover.mjs', 'runtime/storybo
 const root = await fs.realpath(await fs.mkdtemp(path.join(out, 'consumer-release-')));
 await fs.writeFile(path.join(root, 'package.json'), JSON.stringify({ name: 'storycanvas-package-consumer', private: true, type: 'module' }));
 execFileSync('npm', ['install', '--offline', '--no-audit', '--no-fund', path.join(out, packed.filename)], { cwd: root, stdio: 'inherit' });
-const installed = path.join(root, 'node_modules/@ozekimasaki/storycanvas');
+const installed = path.join(root, 'node_modules/@maigo999/storycanvas');
 const cli = path.join(root, 'node_modules/.bin/storycanvas');
 const env = { ...process.env, STORYCANVAS_REPO_DIR: root, STORYCANVAS_URL: base, STORYCANVAS_ALLOW_WRITE: '1', STORYCANVAS_ALLOW_SCAFFOLD: '1' };
 for (const key of ['STORYCANVAS_PROJECT_DIR', 'STORYCANVAS_CONFIG_FILE', 'SC_BASE', 'SC_REFS_JSON']) delete env[key];
@@ -93,7 +93,7 @@ assert.equal(await fs.readFile(path.join(root, 'index.html'), 'utf8'), '<!-- con
 assert.equal(await fs.readFile(path.join(root, 'catalog/asset.txt'), 'utf8'), 'consumer asset');
 execFileSync(process.execPath, [path.join(installed, 'cli/build-storybook.mjs'), '--out', 'wrapper-catalog'], { cwd: root, env, stdio: 'pipe', timeout: 120000 });
 assert.equal(Object.values(JSON.parse(await fs.readFile(path.join(root, 'wrapper-catalog/index.json'), 'utf8')).entries).filter(entry => entry.type === 'story').length, 2);
-execFileSync(process.execPath, ['--input-type=module', '-e', 'const m = await import("@ozekimasaki/storycanvas/vite"); if (typeof m.createStorycanvasConfig !== "function") throw new Error("Missing Vite export"); import.meta.resolve("@ozekimasaki/storycanvas/mcp"); import.meta.resolve("@ozekimasaki/storycanvas/package.json");'], { cwd: root, env, stdio: 'pipe' });
+execFileSync(process.execPath, ['--input-type=module', '-e', 'const m = await import("@maigo999/storycanvas/vite"); if (typeof m.createStorycanvasConfig !== "function") throw new Error("Missing Vite export"); import.meta.resolve("@maigo999/storycanvas/mcp"); import.meta.resolve("@maigo999/storycanvas/package.json");'], { cwd: root, env, stdio: 'pipe' });
 checks.installedBuild = checks.buildWrapper = checks.packageExports = checks.staticTokenFree = checks.consumerHtmlPreserved = true;
 const result = { ok: true, root, node: process.version, archive: packed.filename, files: packed.entryCount, checks };
 await fs.writeFile(path.join(out, 'package-check.json'), JSON.stringify(result, null, 2));

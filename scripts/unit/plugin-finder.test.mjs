@@ -13,13 +13,13 @@ for (const wrapper of ['claude-plugin/storycanvas-mcp.mjs', 'storycanvas/storyca
       try {
         const project = path.join(dir, 'project');
         const cwd = path.join(project, 'nested');
-        const packageDir = mode.startsWith('source') ? project : path.join(project, 'node_modules', '@ozekimasaki', 'storycanvas');
+        const packageDir = mode.startsWith('source') ? project : path.join(project, 'node_modules', '@maigo999', 'storycanvas');
         const plugin = mode === 'packed' || mode === 'source-parent' ? path.join(packageDir, path.dirname(wrapper)) : path.join(dir, 'plugin');
         await fs.mkdir(plugin, { recursive: true });
         await fs.mkdir(cwd, { recursive: true });
         await fs.mkdir(path.join(packageDir, 'mcp'), { recursive: true });
         await fs.copyFile(new URL(`../../${wrapper}`, import.meta.url), path.join(plugin, 'start.mjs'));
-        await fs.writeFile(path.join(packageDir, 'package.json'), JSON.stringify({ name: '@ozekimasaki/storycanvas', type: 'module', exports: { './package.json': './package.json' } }));
+        await fs.writeFile(path.join(packageDir, 'package.json'), JSON.stringify({ name: '@maigo999/storycanvas', type: 'module', exports: { './package.json': './package.json' } }));
         await fs.writeFile(path.join(packageDir, 'mcp', 'server.mjs'), 'console.log(JSON.stringify({ workspace: process.env.STORYCANVAS_REPO_DIR, source: import.meta.url }));');
         const env = { ...process.env };
         delete env.STORYCANVAS_REPO_DIR;

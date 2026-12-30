@@ -22,7 +22,7 @@ node /absolute/path/to/GPUStory/cli/storycanvas.mjs build --root /absolute/path/
 
 For `build`, `--base` is the static deployment prefix. For operation commands such as `describe` and `capture`, `--base` is the development-server URL. Set `STORYCANVAS_REPO_DIR` to the target project root for MCP and operation commands so they read that server's token and use its workspace.
 
-The local archive is a distribution candidate named `@ozekimasaki/storycanvas`, not a published npm release. Publication remains disabled in the package manifest until explicitly approved.
+The local archive is a distribution candidate named `@maigo999/storycanvas`, not a published npm release. Publication remains disabled in the package manifest until explicitly approved.
 
 ## Development environment
 
