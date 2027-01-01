@@ -1,74 +1,91 @@
+<p align="center">
+  <img src="docs/assets/og.png" alt="StoryCanvas — an infinite, GPU-rendered catalog of your UI component states" width="100%">
+</p>
+
 # StoryCanvas
 
-An interactive UI catalog on an infinite canvas. Explore component states across themes, widths and locales, capture visual differences, and let an external agent operate the catalog through MCP or CLI.
+**See every state of every component at once.** StoryCanvas lays your whole UI catalog out on an infinite, GPU-accelerated canvas — each component rendered live across its themes, widths and locales — so you can explore, compare, diff and capture variants side by side instead of clicking through one story at a time. An external AI agent (or you, via CLI) can drive the same canvas over MCP.
 
-GPU rendering uses gpucanvas 0.7.0 and Chrome HTML-in-Canvas. Unsupported browsers fall back to DOM rendering. The UI is currently Japanese.
+日本語: StoryCanvas は、UI コンポーネントの全状態（テーマ×幅×ロケール）を無限キャンバスに並べて一度に見られるツールです。GPU レンダリングで軽量に動作し、MCP/CLI から AI エージェントが操作できます。
+
+[![npm](https://img.shields.io/npm/v/@maigo999/storycanvas)](https://www.npmjs.com/package/@maigo999/storycanvas)
+[![CI](https://github.com/ozekimasaki/GPUStory/actions/workflows/ci.yml/badge.svg)](https://github.com/ozekimasaki/GPUStory/actions/workflows/ci.yml)
+[![license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
+<p align="center">
+  <img src="docs/assets/overview-gpu.png" alt="The infinite canvas showing many component variants across themes and widths" width="100%">
+</p>
+
+## What it is
+
+- **An infinite canvas of live component states.** Every story is expanded into a grid of cells — one per variant × theme × width × locale — rendered as real, interactive components, not static thumbnails.
+- **GPU rendering.** Built on [`gpucanvas`](https://www.npmjs.com/package/gpucanvas) (Chrome HTML-in-Canvas / WebGPU). Unsupported browsers fall back to DOM rendering automatically.
+- **Visual regression & capture.** Snapshot any view, diff against a baseline, and record a filmstrip of an interaction.
+- **Agent-operable.** 30 MCP tools (`view`, `find`, `capture`, `add_mark`, `select_story`, `export`, …) let an LLM or script navigate, annotate and export the catalog. No model API key is needed for MCP access.
+- **Storybook-compatible.** Reads CSF `*.stories.tsx`, native `*.story.tsx` and JSON stories; works with your existing `.storybook/main.ts`.
+- **Export anywhere.** Turn a captured story into framework source (React/Vue/Svelte/Angular/ASTRO/HTML) or a self-hostable static catalog.
+
+<p align="center">
+  <img src="docs/assets/focused-cell.png" alt="Zoomed into a single glass button variant" width="70%">
+</p>
 
 ## Quick start
 
-This is a **source installation**, not a published npm runtime for arbitrary projects. Use Node 24 (minimum 22.18).
+Published on npm as [`@maigo999/storycanvas`](https://www.npmjs.com/package/@maigo999/storycanvas). Node ≥ 22.18 (24 recommended).
+
+```sh
+npm install @maigo999/storycanvas
+npx storycanvas init     # create a config in your project
+npx storycanvas dev      # serve your stories on :5174
+```
+
+Or run from source:
 
 ```sh
 git clone https://github.com/ozekimasaki/GPUStory.git
 cd GPUStory
 npm ci
-npm run dev
+npm run dev              # http://localhost:5174
 ```
 
-`npm ci` prepares the Node-side runtime used by MCP and CLI. After changing its source, run `npm run build:runtime` before invoking either directly.
+Open `http://localhost:5174`. The GPU path needs a compatible desktop Chrome (157+); otherwise it falls back to DOM (`?mode=dom`). Edit `.storybook/main.ts` (or `storycanvas.config.ts`) to select story globs.
 
-Open `http://localhost:5174`. For DOM rendering, open `http://localhost:5174/?mode=dom`. The GPU path requires a compatible desktop Chrome (157 or later) with the required capabilities; feature detection selects the fallback.
+**Keys:** `/` search · `f` fit · `e` edit · `Esc` clear. DOM mode caps at 300 cells; use search/tags for bigger catalogs.
 
-Edit `.storybook/main.ts` to select story globs. The CLI also discovers `storycanvas.config.ts` and can initialize, serve or build a separate project; see [configuration](docs/configuration.md). Native `*.story.tsx`, CSF `*.stories.tsx` and generated JSON stories are supported. If no stories are registered, check the globs and matching exports. If only a search returns nothing, clear its query and tags.
+## Drive it with an agent (MCP / CLI)
 
-Search with `/`, fit the canvas with `f`, toggle editing with `e`, and clear the current selection with `Esc`. DOM mode caps rendering at 300 instances by default; filter larger catalogs with search and tags.
-
-## External agents: MCP and CLI
-
-Keep the dev server running and its browser tab open. **No model API key is required for MCP access.** The optional in-app AI panel is a separate feature and uses mock responses when unconfigured.
-
-From this checkout:
+Keep the dev server and a browser tab open. **No model API key required.**
 
 ```sh
-npm run mcp                         # stdio server for an MCP host
-node cli/storycanvas.mjs tools       # canonical tool schemas
-node cli/storycanvas.mjs describe
-node cli/storycanvas.mjs find Button --limit 10
-node cli/storycanvas.mjs capture view --out /tmp/storycanvas.png
+npx storycanvas-mcp                 # stdio MCP server for any host
+npx storycanvas tools               # canonical tool schemas
+npx storycanvas find Button --limit 10
+npx storycanvas capture view --out /tmp/view.png
 ```
 
-`STORYCANVAS_URL` selects the local server. Token lookup walks upward from the working directory for `.storycanvas/agent-token-<port>`; set `STORYCANVAS_REPO_DIR` to the absolute project root when launching from another checkout or when the lookup misses. Browser and Node clients authenticate automatically; never share the private token files.
-
-See [plugins and external agents](docs/plugins.md) for host configuration and [MCP tools](docs/mcp-tools.md) for the generated protocol reference. File writing, code generation and eval are disabled by default. `pr_comment` defaults to a dry-run draft; only an explicit `dryRun: false` posts. Show the target and body, and obtain explicit approval before posting.
+Register the MCP server in Claude/Qoder, or use the bundled [plugins](docs/plugins.md). File writing, code generation and eval are **off by default**; `pr_comment` is a dry-run draft unless you explicitly post. See the [MCP tool reference](docs/mcp-tools.md).
 
 ## Static catalog
 
 ```sh
-npm run build:storybook -- --out out/storybook
+npx storycanvas build --out out/storybook
 ```
 
-The static catalog includes the story index and assets, but not dev-server APIs, authentication tokens or MCP control. See [configuration](docs/configuration.md) for base paths and composition.
+Produces a self-hostable static catalog (index + assets), without dev-server APIs, tokens or MCP control.
 
 ## Documentation
 
-- [Configuration](docs/configuration.md)
-- [MCP tool reference](docs/mcp-tools.md)
-- [Plugins and external agents](docs/plugins.md)
-- [Verification and release gates](docs/verification.md)
-- [Performance measurements](docs/performance.md)
-- [Known limitations](docs/limitations.md)
-- [Japanese development history](docs/phase-log.ja.md) — historical results, not current release claims
-- [Contributing](CONTRIBUTING.md) / [Changelog](CHANGELOG.md)
+- [Configuration](docs/configuration.md) · [MCP tools](docs/mcp-tools.md) · [Plugins & agents](docs/plugins.md)
+- [Verification & release gates](docs/verification.md) · [Performance](docs/performance.md) · [Limitations](docs/limitations.md)
+- [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) · [Japanese dev history](docs/phase-log.ja.md)
 
 ## Development checks
 
 ```sh
-npm test
-npm run typecheck
-npm run build
+npm test && npm run typecheck && npm run build
 npm run verify:origin
 ```
 
-Browser suites require the installed ego lite / `ego-browser` harness. Run them serially and inspect screenshots as images; passing types or build output alone does not establish UI quality. Historical performance targets remain unmet until a valid rerun proves otherwise. See the [verification guide](docs/verification.md) for the full local gate and remaining approval-dependent checks.
+Browser suites use the ego lite / `ego-browser` harness; run them serially and inspect screenshots as images. The UI is currently Japanese.
 
 MIT licensed.
