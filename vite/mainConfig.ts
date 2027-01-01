@@ -99,9 +99,9 @@ export function mainConfigPlugin(config: NormalizedMainConfig): Plugin {
       if (id === RESOLVED_FILES || runtime) {
         // virtual module は絶対 glob を渡し、key を root 相対へ揃える。
         const normalize = (constName: string, patterns: string[], options: string) => `
-const ${constName}_raw = import.meta.glob(${JSON.stringify(patterns)}, ${options});
+const ${constName}_raw = import.meta.glob(${JSON.stringify(patterns)}, { base: ${JSON.stringify(config.root)}, ${options.slice(1)});
 export const ${constName} = Object.fromEntries(
-  Object.entries(${constName}_raw).map(([key, value]) => [key.replace(/^\\//, ''), value]),
+  Object.entries(${constName}_raw).map(([key, value]) => [key.replace(/^(?:\\.\\.\\/)+/, '').replace(/^\\/+/, ''), value]),
 );`;
         if (runtime) return normalize(runtime.name, runtime.patterns, runtime.options);
         return [

@@ -67,6 +67,7 @@ test('CLI build and dev honor consumer root, deployment base, assets and private
   let exited;
   try {
     for (const dir of ['src', 'public', 'node_modules', 'built']) await fs.mkdir(path.join(root, dir));
+    await fs.writeFile(path.join(root, 'package.json'), JSON.stringify({ name: 'storycanvas-cli-consumer', private: true, type: 'module' }));
     for (const name of ['react', 'react-dom']) {
       await fs.symlink(path.dirname(require.resolve(`${name}/package.json`)), path.join(root, 'node_modules', name), 'dir');
     }

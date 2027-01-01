@@ -14,7 +14,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export async function startVite({ root, port, env = {}, node = process.execPath }) {
   const bin = path.join(root, 'node_modules', 'vite', 'bin', 'vite.js');
-  const child = spawn(node, [bin, '--port', String(port), '--strictPort'], {
+  const child = spawn(node, [bin, '--port', String(port), '--strictPort', '--bypass-lock'], {
     cwd: root,
     env: { ...process.env, ...env },
     stdio: ['ignore', 'pipe', 'pipe'],

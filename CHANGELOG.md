@@ -36,4 +36,8 @@
 
 - Publish to npm as `@maigo999/storycanvas@0.1.0` (public GitHub source release plus registry package); a fresh registry consumer install verifies the installed bins and all 30 MCP tools.
 
+- Upgrade the toolchain to Vite 8 (Rolldown) with `@vitejs/plugin-react` 6. Vite 8 emits `import.meta.glob` keys relative to the importer instead of root-absolute, which broke snapshot fingerprinting because story `sourcePath` escaped the repo root and hashed to an empty string; the virtual-module loader now normalizes glob keys back to root-relative paths.
+- Make `verify:package` spawn the installed dev server on an auto-detected free port (parsed from its own startup output) instead of hardcoding 5174, so the gate no longer collides with a running repository dev server; assertions are unchanged.
+- Re-run every gate under Vite 8: the Node suite (142 unit tests, contract/docs, hygiene), the full serial browser gate (all functional suites) and the installed-package gate pass. The first quiet-host KPI series to complete all sample stages passes VRT 100 (median 4,804 ms) and fails DOM 300 (median 50.3 fps) at Vite 7 parity, exposing two pre-existing open issues the earlier aborted series never reached: the stress layout yields 656/2,656 instances against the gate's 1,000/3,000 expectation, and the long-lived-tab mixed 1000 mount hang. See [docs/performance.md](docs/performance.md).
+
 Registered-host external-agent validation and real external-service operations (real PR comment) remain approval-gated. The DOM 300 ≥60 fps target is still missed and documented; the VRT 100 target is met.

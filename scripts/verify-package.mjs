@@ -8,7 +8,6 @@ import { once } from 'node:events';
 
 const repo = fileURLToPath(new URL('../', import.meta.url));
 const out = process.env.STORYCANVAS_VERIFY_OUT ?? path.resolve(repo, '../GPUStory-verify');
-const base = 'http://127.0.0.1:5174';
 await fs.mkdir(out, { recursive: true });
 const packed = JSON.parse(execFileSync('npm', ['pack', '--json', '--pack-destination', out], { cwd: repo, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 }))[0];
 assert.equal(packed.files.filter(file => /(^|\/)(\.env(?:\.|$)|\.storycanvas|\.marks|node_modules|\.DS_Store)(\/|$)|agent-token-/.test(file.path)).length, 0);
@@ -20,6 +19,15 @@ await fs.writeFile(path.join(root, 'package.json'), JSON.stringify({ name: 'stor
 execFileSync('npm', ['install', '--offline', '--no-audit', '--no-fund', path.join(out, packed.filename)], { cwd: root, stdio: 'inherit' });
 const installed = path.join(root, 'node_modules/@maigo999/storycanvas');
 const cli = path.join(root, 'node_modules/.bin/storycanvas');
+// 5174 がリポジトリの dev サーバーで塞がれていることがあるため、空きポートで起動し
+// 実際のバインド先を stdout から拾う（アサーションの内容はポート非依存のまま）。
+const net = await import('node:net');
+const port = await new Promise((resolve, reject) => {
+  const probe = net.createServer();
+  probe.listen(0, '127.0.0.1', () => { const { port: free } = probe.address(); probe.close(() => resolve(free)); });
+  probe.on('error', reject);
+});
+let base = `http://127.0.0.1:${port}`;
 const env = { ...process.env, STORYCANVAS_REPO_DIR: root, STORYCANVAS_URL: base, STORYCANVAS_ALLOW_WRITE: '1', STORYCANVAS_ALLOW_SCAFFOLD: '1' };
 for (const key of ['STORYCANVAS_PROJECT_DIR', 'STORYCANVAS_CONFIG_FILE', 'SC_BASE', 'SC_REFS_JSON']) delete env[key];
 const run = (...args) => execFileSync(cli, args, { cwd: root, env, encoding: 'utf8', timeout: 120000, maxBuffer: 4 * 1024 * 1024 });
@@ -37,7 +45,7 @@ const require = createRequire(path.join(installed, 'package.json'));
 const { Client } = await import(pathToFileURL(require.resolve('@modelcontextprotocol/sdk/client/index.js')).href);
 const { StdioClientTransport } = await import(pathToFileURL(require.resolve('@modelcontextprotocol/sdk/client/stdio.js')).href);
 const client = new Client({ name: 'storycanvas-package-verify', version: '0.0.1' });
-const child = spawn(cli, ['dev'], { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] });
+const child = spawn(cli, ['dev', '--port', String(port)], { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] });
 const closed = once(child, 'exit');
 let log = '';
 child.stderr.on('data', chunk => { log += chunk; });
@@ -50,7 +58,8 @@ try {
     child.once('exit', code => { signal.removeEventListener('abort', timedOut); reject(new Error(`Installed dev exited ${code}: ${log}`)); });
     child.stdout.on('data', chunk => {
       log += chunk;
-      if (log.includes(base)) { signal.removeEventListener('abort', timedOut); resolve(); }
+      const m = log.replace(/\x1b\[[0-9;]*m/g, '').match(/127\.0\.0\.1:(\d+)\//);
+      if (m) { base = `http://127.0.0.1:${m[1]}`; env.STORYCANVAS_URL = base; signal.removeEventListener('abort', timedOut); resolve(); }
     });
   });
   const html = await fetch(base).then(response => response.text());
@@ -61,7 +70,7 @@ try {
   assert.match(module, /\/deps\/react-dom_client\.js/, 'React DOM must be pre-bundled for browser execution');
   checks.installedBrowserEntry = true;
   assert.equal((await fetch(base + '/__storycanvas/agent/capabilities')).status, 403);
-  const token = (await fs.readFile(path.join(root, '.storycanvas/agent-token-5174'), 'utf8')).trim();
+  const token = (await fs.readFile(path.join(root, `.storycanvas/agent-token-${new URL(base).port}`), 'utf8')).trim();
   assert.equal((await fetch(base + '/__storycanvas/agent/capabilities', { headers: { 'x-storycanvas-token': token } })).status, 200);
   assert.equal(await fetch(base + '/asset.txt').then(response => response.text()), 'consumer asset');
   checks.installedDev = checks.authenticatedHttp = checks.consumerAssets = true;
